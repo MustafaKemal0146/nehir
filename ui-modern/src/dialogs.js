@@ -179,7 +179,7 @@ export async function openUpdate(manual, btn) {
   if (!u) { if (manual) toast(t('latest'), 'ok'); return; }
   const note = h('p.hint');
   const buttons = [{ label: t('later') }, { label: t('skip'), fn: async () => { await api.setSettings({ ...await api.getSettings(), skipped_version: u.tag }); } }];
-  if (u.kind === 'deb') buttons.push({ label: t('install'), main: true, keep: true, fn: async () => {
+  if (['deb', 'rpm', 'arch', 'local'].includes(u.kind)) buttons.push({ label: t('install'), main: true, keep: true, fn: async () => {
     const hold = (e) => e.preventDefault(), all = w.dlg.querySelectorAll('button');
     w.dlg.addEventListener('cancel', hold); all.forEach((b) => { b.disabled = true; });
     note.textContent = t('updating'); note.classList.add('busy');

@@ -109,7 +109,7 @@ export async function checkUpdate(manual) {
   actions.append(button('skip', async () => {
     await api.setSettings({ ...await api.getSettings(), skipped_version:update.tag }); dlg.close();
   }));
-  if (update.kind === 'deb') actions.append(button('install', async () => {
+  if (['deb', 'rpm', 'arch', 'local'].includes(update.kind)) actions.append(button('install', async () => {
     dlg.oncancel = e => e.preventDefault();
     actions.querySelectorAll('button').forEach(b => b.disabled = true);
     const status = node('p', t('updating'));

@@ -22,7 +22,7 @@ fn version(s: &str) -> Res<[u32; 3]> {
 fn package_type() -> &'static str {
     let Ok(exe) = std::env::current_exe() else { return "manual" };
     if exe != std::path::Path::new("/usr/bin/nehir") {
-        return "manual";
+        return if local_dir().is_some() { "local" } else { "manual" };
     }
     for (tool, args, kind) in [
         ("/usr/bin/pacman", vec!["-Qo", "/usr/bin/nehir"], "arch"),
@@ -38,6 +38,48 @@ fn package_type() -> &'static str {
         }
     }
     "manual"
+}
+
+/// A per-user install under ~/.local/opt, which can replace its own files without root.
+fn local_dir() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let opt = std::path::Path::new(&std::env::var_os("HOME")?).join(".local/opt");
+    (std::env::consts::ARCH == "x86_64"
+        && dir.parent() == Some(&opt)
+        && exe.file_name()? == "nehir"
+        && dir.join("nehir-native-host").is_file())
+    .then(|| dir.to_path_buf())
+}
+
+/// Unpack a verified archive beside the install and swap the files in. The program goes last.
+fn install_local(dir: &std::path::Path, package: &[u8]) -> std::io::Result<bool> {
+    let tmp = tempfile::tempdir_in(dir)?;
+    let archive = tmp.path().join("update.tar.gz");
+    std::fs::write(&archive, package)?;
+    let new = tmp.path().join("files");
+    std::fs::create_dir(&new)?;
+    if !Command::new("/usr/bin/tar").arg("-xzf").arg(&archive).arg("-C").arg(&new).status()?.success() {
+        return Ok(false);
+    }
+    for required in ["nehir", "nehir-native-host", "nehir.png", "extension/dist"] {
+        if !new.join(required).exists() {
+            return Ok(false);
+        }
+    }
+    let extension = dir.join("extension/dist");
+    std::fs::create_dir_all(dir.join("extension"))?;
+    if extension.exists() {
+        std::fs::rename(&extension, tmp.path().join("old-extension"))?;
+    }
+    std::fs::rename(new.join("extension/dist"), &extension)?;
+    let previous = dir.join("nehir.old");
+    let _ = std::fs::remove_file(&previous);
+    std::fs::hard_link(dir.join("nehir"), &previous)?;
+    for file in ["nehir.png", "nehir-native-host", "nehir"] {
+        std::fs::rename(new.join(file), dir.join(file))?;
+    }
+    Ok(true)
 }
 
 async fn fetch(url: &str, max: usize) -> Res<Vec<u8>> {
@@ -124,7 +166,8 @@ fn verify(dir: &std::path::Path, signature: &[u8], manifest: &[u8], package: &[u
 
 #[tauri::command]
 pub async fn install_update(app: AppHandle, state: State<'_, AppState>, tag: String) -> Res<()> {
-    if version(&tag)? <= version(VERSION)? || package_type() != "deb" {
+    let kind = package_type();
+    if version(&tag)? <= version(VERSION)? {
         return Err("manual".into());
     }
     let arch = match std::env::consts::ARCH {
@@ -133,7 +176,13 @@ pub async fn install_update(app: AppHandle, state: State<'_, AppState>, tag: Str
         _ => return Err("arch".into()),
     };
     let base = format!("https://github.com/MustafaKemal0146/nehir/releases/download/v{tag}");
-    let name = format!("nehir_{tag}_{arch}.deb");
+    let name = match kind {
+        "deb" => format!("nehir_{tag}_{arch}.deb"),
+        "rpm" => format!("nehir-{tag}-1.x86_64.rpm"),
+        "arch" => format!("nehir-bin-{tag}-1-x86_64.pkg.tar.zst"),
+        "local" => format!("nehir-{tag}-x86_64-local.tar.gz"),
+        _ => return Err("manual".into()),
+    };
     let sig = fetch(&format!("{base}/sha256sums.txt.sig"), 64).await?;
     let sums = fetch(&format!("{base}/sha256sums.txt"), 65536).await?;
     let package = fetch(&format!("{base}/{name}"), 128 << 20).await?;
@@ -145,10 +194,17 @@ pub async fn install_update(app: AppHandle, state: State<'_, AppState>, tag: Str
         let paths = m.paths();
         for path in [paths.settings_file(), paths.downloads_file()] {
             let backup = path.with_extension(format!("{VERSION}.{}.bak", Uuid::new_v4()));
+            if !path.exists() {
+                continue;
+            }
             let data = std::fs::read(path).map_err(|e| e.to_string())?;
             write_atomic(&backup, &data, 0o600).map_err(|e| e.to_string())?;
         }
+        let local = local_dir().filter(|_| kind == "local");
         tokio::task::spawn_blocking(move || -> std::io::Result<bool> {
+            if let Some(dir) = local {
+                return install_local(&dir, &package);
+            }
             let mut child = Command::new("/usr/bin/pkexec").args([HELPER, &tag]).stdin(Stdio::piped()).spawn()?;
             let mut pipe = child.stdin.take().unwrap();
             let wrote = (|| {
@@ -180,4 +236,25 @@ fn versions() {
     for v in ["1", "1.2.3/", "-1.2.3", "1..2", "1.2.3.4"] {
         assert!(version(v).is_err())
     }
+}
+
+#[test]
+fn local_update_swaps_files() {
+    let root = tempfile::tempdir().unwrap();
+    let (dir, src) = (root.path().join("install"), root.path().join("src"));
+    for (base, text) in [(&dir, "old"), (&src, "new")] {
+        std::fs::create_dir_all(base.join("extension/dist")).unwrap();
+        for file in ["nehir", "nehir-native-host", "nehir.png", "extension/dist/manifest.json"] {
+            std::fs::write(base.join(file), text).unwrap();
+        }
+    }
+    let archive = root.path().join("a.tar.gz");
+    assert!(Command::new("/usr/bin/tar").arg("-czf").arg(&archive).arg("-C").arg(&src).arg(".").status().unwrap().success());
+    assert!(install_local(&dir, &std::fs::read(&archive).unwrap()).unwrap());
+    for file in ["nehir", "nehir-native-host", "nehir.png", "extension/dist/manifest.json"] {
+        assert_eq!(std::fs::read_to_string(dir.join(file)).unwrap(), "new");
+    }
+    assert_eq!(std::fs::read_to_string(dir.join("nehir.old")).unwrap(), "old");
+    assert!(!install_local(&dir, b"broken").unwrap_or(false));
+    assert_eq!(std::fs::read_to_string(dir.join("nehir")).unwrap(), "new");
 }

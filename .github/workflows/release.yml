@@ -77,6 +77,7 @@ jobs:
             dist/*.pkg.tar.zst
             dist/PKGBUILD
             dist/*.zip
+            dist/*.tar.gz
 
   publish:
     name: Sürümü yayınla

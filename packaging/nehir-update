@@ -11,7 +11,11 @@ import tempfile
 KEY = Path("/usr/share/nehir/release.pub")
 
 
-def verified(stream, folder, version, arch, key=KEY):
+NAMES = {"deb": "nehir_{v}_{a}.deb", "rpm": "nehir-{v}-1.x86_64.rpm",
+         "arch": "nehir-bin-{v}-1-x86_64.pkg.tar.zst"}
+
+
+def verified(stream, folder, version, arch, key=KEY, kind="deb"):
     if not re.fullmatch(r"[0-9]{1,8}(\.[0-9]{1,8}){2}", version) or arch not in ("amd64", "arm64"):
         raise ValueError("version")
     sig, sums = folder / "sig", folder / "sums"
@@ -22,7 +26,7 @@ def verified(stream, folder, version, arch, key=KEY):
     sums.write_bytes(stream.read(length))
     subprocess.run(["/usr/bin/openssl", "pkeyutl", "-verify", "-pubin", "-inkey", key,
                     "-rawin", "-in", sums, "-sigfile", sig], check=True, stdout=subprocess.DEVNULL)
-    package = folder / f"nehir_{version}_{arch}.deb"
+    package = folder / NAMES[kind].format(v=version, a=arch)
     digest = hashlib.sha256()
     with package.open("xb") as output:
         while chunk := stream.read(262144):
@@ -35,20 +39,72 @@ def verified(stream, folder, version, arch, key=KEY):
     return package
 
 
+def output(*command):
+    return subprocess.check_output(command, text=True).strip()
+
+
+def owner():
+    """The package manager that owns /usr/bin/nehir. The caller does not get to choose."""
+    for kind, command in (("arch", ["/usr/bin/pacman", "-Qqo"]), ("deb", ["/usr/bin/dpkg-query", "-S"]),
+                          ("rpm", ["/usr/bin/rpm", "-qf"])):
+        if Path(command[0]).exists() and subprocess.run(
+                command + ["/usr/bin/nehir"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            return kind
+    raise ValueError("owner")
+
+
+def install_deb(package, version, arch):
+    current = output("/usr/bin/dpkg-query", "-W", "-f=${Version}", "nehir")
+    subprocess.run(["/usr/bin/dpkg", "--compare-versions", version, "gt", current], check=True)
+    for field, value in (("Package", "nehir"), ("Version", version), ("Architecture", arch)):
+        if output("/usr/bin/dpkg-deb", "-f", str(package), field) != value:
+            raise ValueError(field)
+    subprocess.run(["/usr/bin/dpkg", "--install", package], check=True)
+
+
+def install_rpm(package, version):
+    query = ["/usr/bin/rpm", "-q", "--qf", "%{NAME} %{VERSION} %{ARCH}"]
+    if output(*query, "-p", str(package)) != f"nehir {version} x86_64":
+        raise ValueError("package")
+    if numbers(version) <= numbers(output(*query, "nehir").split()[1]):
+        raise ValueError("version")
+    # The package was authenticated above with the release signature; it carries no RPM signature.
+    if Path("/usr/bin/zypper").exists():
+        command = ["/usr/bin/zypper", "--non-interactive", "install", "--allow-unsigned-rpm", package]
+    else:
+        command = ["/usr/bin/dnf", "install", "-y", "--nogpgcheck", package]
+    subprocess.run(command, check=True)
+
+
+def install_arch(package, version):
+    if output("/usr/bin/pacman", "-Qp", str(package)) != f"nehir-bin {version}-1":
+        raise ValueError("package")
+    current = output("/usr/bin/pacman", "-Qqo", "/usr/bin/nehir")
+    current = output("/usr/bin/pacman", "-Q", current).split()[1].rsplit("-", 1)[0]
+    if numbers(version) <= numbers(current):
+        raise ValueError("version")
+    subprocess.run(["/usr/bin/pacman", "-U", "--noconfirm", package], check=True)
+
+
+def numbers(version):
+    return tuple(int(part) for part in version.split("."))
+
+
 def main():
     os.environ.clear()
     os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", LC_ALL="C")
     os.chdir("/")
     version, = sys.argv[1:]
-    arch = subprocess.check_output(["/usr/bin/dpkg", "--print-architecture"], text=True).strip()
+    kind = owner()
+    arch = output("/usr/bin/dpkg", "--print-architecture") if kind == "deb" else "amd64"
     with tempfile.TemporaryDirectory(dir="/tmp") as work:
-        package = verified(sys.stdin.buffer, Path(work), version, arch)
-        current = subprocess.check_output(["/usr/bin/dpkg-query", "-W", "-f=${Version}", "nehir"], text=True)
-        subprocess.run(["/usr/bin/dpkg", "--compare-versions", version, "gt", current], check=True)
-        for field, value in (("Package", "nehir"), ("Version", version), ("Architecture", arch)):
-            if subprocess.check_output(["/usr/bin/dpkg-deb", "-f", package, field], text=True).strip() != value:
-                raise ValueError(field)
-        subprocess.run(["/usr/bin/dpkg", "--install", package], check=True)
+        package = verified(sys.stdin.buffer, Path(work), version, arch, kind=kind)
+        if kind == "deb":
+            install_deb(package, version, arch)
+        elif kind == "rpm":
+            install_rpm(package, version)
+        else:
+            install_arch(package, version)
 
 
 if __name__ == "__main__":

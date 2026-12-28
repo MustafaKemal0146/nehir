@@ -88,7 +88,7 @@ Download the file for your distribution from the [release page](https://github.c
 
 To verify the signed checksums before installation, run `packaging/install.sh v2.0.1` from a trusted checkout. With Flatpak, open Nehir first. Tray integration, network tuning and browser auto-launch are unavailable. [Test matrix and package differences (Turkish)](docs/LINUX.md).
 
-Nehir checks for updates at startup at most once every 24 hours. Check manually in Settings at any time. In-app installation of signed updates requires a DEB installation managed by dpkg.
+Nehir checks for updates at startup at most once every 24 hours. Check manually in Settings at any time. The **Install** button verifies the signature and installs the new version: DEB, RPM and Arch packages ask for your system password, a per-user install under `~/.local/opt` does not. The Flatpak package has no button.
 
 When HLS (.m3u8) is detected, the Nehir button appears automatically over the matching video. Update and reload the extension as well. All four themes display formatted Markdown release notes.
 

@@ -16,11 +16,13 @@ Chrome ve Firefox eklentileri bir HLS yayını algıladığında Nehir simgesi e
 
 Dört temada da güncelleme penceresi artık **Markdown** destekliyor. Başlıklar, listeler, tablolar, kod ve HTTPS bağlantıları biçimlendirilir. Nehir’in tema görselleri uygulamadan yüklenir. Harici görseller ve gömülü HTML çalıştırılmaz.
 
+### Güncelle düğmesi
+İmzalı güncelleme artık yalnızca Debian ve Ubuntu için değil; Arch, Fedora, openSUSE ve kullanıcı kurulumlarında da uygulamanın içinden yapılabilir.
 ### Kurulum
 
 Eklentiyi de **2.0.1** sürümüne güncelle. Paketlenmemiş eklenti kullanıyorsan dosyaları yeniledikten sonra tarayıcının eklentiler sayfasında **Yeniden yükle** düğmesine bas.
 
-Önceki sürümlerin güncelleme penceresinde bu notlar düz metin görünebilir. Yeni biçimlendirme 2.0.1 kurulduktan sonraki güncellemelerde görünür. Uygulama içinden imzalı kurulum yalnızca dpkg ile kurulan DEB paketlerinde kullanılabilir.
+Önceki sürümlerin güncelleme penceresinde bu notlar düz metin görünebilir. Yeni biçimlendirme 2.0.1 kurulduktan sonraki güncellemelerde görünür. Bu sürümden itibaren sonraki güncellemeler **Güncelle** düğmesiyle kurulabilir: DEB, RPM ve Arch paketlerinde sistem parolanız istenir, `~/.local/opt` altındaki kullanıcı kurulumunda istenmez. Flatpak paketinde düğme yoktur.
 
 [Linux kurulum rehberi](https://github.com/MustafaKemal0146/nehir/blob/v2.0.1/README.md) · [English guide](https://github.com/MustafaKemal0146/nehir/blob/v2.0.1/README.en.md)
 

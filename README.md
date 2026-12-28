@@ -88,7 +88,7 @@ Tarayıcı eklentisi indirmeyi yakalar ve paralel bağlantılarla indirmesi içi
 
 İmzalı dosya listesini doğrulayarak kurmak için güvendiğin kaynak kopyasında `packaging/install.sh v2.0.1` çalıştır. Flatpak kullanıyorsan önce Nehir’i aç. Tepsi, ağ optimizasyonu ve tarayıcıdan otomatik başlatma bu pakette yok. [Test sonuçları ve paket farkları](docs/LINUX.md).
 
-Nehir açılışta en fazla 24 saatte bir yeni sürüm arar. Ayarlar’dan istediğin zaman kontrol edebilirsin. Uygulama içinden imzalı güncelleme kurulumu yalnızca dpkg ile kurulan DEB paketinde kullanılabilir.
+Nehir açılışta en fazla 24 saatte bir yeni sürüm arar. Ayarlar’dan istediğin zaman kontrol edebilirsin. **Güncelle** düğmesi imzayı doğrulayıp yeni sürümü kurar: DEB, RPM ve Arch paketlerinde sistem parolan istenir, `~/.local/opt` altındaki kullanıcı kurulumunda istenmez. Flatpak paketinde düğme yoktur.
 
 HLS (.m3u8) algılandığında Nehir düğmesi eşleşen videonun üzerinde otomatik görünür. Eklentiyi de güncelleyip yeniden yükle. Dört tema da güncelleme notlarını Markdown biçiminde gösterir.
 
