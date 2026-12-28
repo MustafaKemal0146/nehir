@@ -8,7 +8,7 @@ div.release-markdown:is(.notes,.release-notes) { white-space:normal; overflow-wr
 .release-markdown li { margin:.3em 0; }
 .release-markdown a { color:inherit; text-decoration:underline; cursor:pointer; }
 .release-markdown blockquote { padding-inline-start:.8em; border-inline-start:3px solid currentColor; }
-.release-markdown code { padding:1px 3px; min-height:0; width:auto; white-space:pre-wrap; font: .95em monospace; }
+.release-markdown code { display:inline; padding:1px 3px; min-height:0; width:auto; white-space:pre-wrap; font: .95em monospace; }
 .release-markdown table { width:100%; border-collapse:collapse; }
 .release-markdown :is(td,th) { padding:.4em; border:1px solid currentColor; white-space:normal; }
 .release-markdown img { width:100%; height:auto; }
