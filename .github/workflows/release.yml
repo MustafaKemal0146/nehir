@@ -20,13 +20,15 @@ jobs:
       - name: Sistem bağımlılıkları
         run: |
           sudo apt-get update
-          sudo apt-get install -y rpm flatpak
+          sudo apt-get install -y rpm flatpak librsvg2-common
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y flathub org.gnome.Platform//50
       - name: Arayüz ve eklenti
         run: |
           (cd ui && npm ci && npm run build)
           node extension/build.mjs
+          node tests/ui.mjs
+          python3 tests/linux.py
       - name: İsteğe bağlı Chrome imzası
         env:
           CHROME_KEY: ${{ secrets.NEHIR_CHROME_KEY }}
@@ -56,6 +58,15 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           (cd extension/dist/chrome && zip -r "$GITHUB_WORKSPACE/dist/nehir-chrome-$VERSION.zip" .)
           (cd extension/dist/firefox && zip -r "$GITHUB_WORKSPACE/dist/nehir-firefox-$VERSION.zip" .)
+      - name: Arch Linux paketi
+        run: |
+          docker run --rm -v "$PWD/dist:/out" archlinux:base-devel bash -euc '
+            useradd -m builder
+            cp /out/PKGBUILD /out/*.deb /home/builder/
+            cd /home/builder
+            runuser -u builder -- makepkg -d --noconfirm
+            cp ./*.pkg.tar.zst /out/
+          '
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -63,6 +74,7 @@ jobs:
             dist/*.deb
             dist/*.rpm
             dist/*.flatpak
+            dist/*.pkg.tar.zst
             dist/PKGBUILD
             dist/*.zip
 
@@ -81,8 +93,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SIGNING_KEY: ${{ secrets.NEHIR_RELEASE_KEY }}
         run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v h="## [$VERSION]" 'index($0,h)==1{f=1;next} /^## \[/{f=0} f' CHANGELOG.md > notes.md
+          test -s notes.md
           if [ -z "$SIGNING_KEY" ]; then
-            echo "::warning::İmza anahtarı tanımlı değil. Otomatik yayın atlandı."
+            gh release create "$GITHUB_REF_NAME" out/* --verify-tag --draft --title "Nehir $GITHUB_REF_NAME" --notes-file notes.md
+            echo "::notice::Paketler taslağa eklendi. İmzalı dosya listesi ve yayın için yerel imzalama gerekiyor."
             exit 0
           fi
           cd out
@@ -91,6 +107,4 @@ jobs:
           unset SIGNING_KEY
           openssl pkeyutl -verify -pubin -inkey ../packaging/release.pub -rawin -in sha256sums.txt -sigfile sha256sums.txt.sig
           cd ..
-          VERSION="${GITHUB_REF_NAME#v}"
-          awk -v h="## [$VERSION]" 'index($0,h)==1{f=1;next} /^## \[/{f=0} f' CHANGELOG.md > notes.md
           gh release create "$GITHUB_REF_NAME" out/* --title "Nehir $GITHUB_REF_NAME" --notes-file notes.md

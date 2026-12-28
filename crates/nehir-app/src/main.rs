@@ -793,6 +793,7 @@ fn main() {
             scan_site,
             stop_scan,
             update::check_update,
+            update::open_release_url,
             update::install_update,
             renew,
             set_limit,

@@ -1,3 +1,4 @@
+import { releaseNotes } from './release-notes.js';
 import { api } from './api.js';
 import { t } from './i18n.js';
 
@@ -104,7 +105,7 @@ export async function checkUpdate(manual) {
   }
   const { dlg, body, actions } = modal('Nehir ' + update.tag);
   actions.firstChild.textContent = t('later');
-  body.append(node('div', update.notes || '', 'release-notes'));
+  body.append(releaseNotes(update.notes, 'release-notes'));
   actions.append(button('skip', async () => {
     await api.setSettings({ ...await api.getSettings(), skipped_version:update.tag }); dlg.close();
   }));

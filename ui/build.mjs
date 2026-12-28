@@ -13,3 +13,9 @@ for (const [id, dir] of [['klasik', 'ui-yeni'], ['modern', 'ui-modern'], ['renkl
     build: { outDir: at(`./dist/${id}`), target: 'es2022', emptyOutDir: true, assetsInlineLimit: 0 },
   });
 }
+// Only the project's bundled theme previews are allowed inside release notes.
+const { mkdir, copyFile, readdir } = await import('node:fs/promises');
+await mkdir(at('./dist/screenshots'), { recursive: true });
+for (const name of await readdir(at('../docs/screenshots'))) {
+  if (/^tema-.*\.png$/.test(name)) await copyFile(at('../docs/screenshots/' + name), at('./dist/screenshots/' + name));
+}

@@ -1,3 +1,4 @@
+import { releaseNotes } from '../../ui/src/release-notes.js';
 import { DESIGNS, HERE, goDesign } from './design.js';
 import { api } from './api.js';
 import { expandUrls } from './batch.js';
@@ -196,7 +197,7 @@ export async function openUpdate(manual, btn) {
     finally { note.classList.remove('busy'); w.dlg.removeEventListener('cancel', hold); all.forEach((b) => { b.disabled = false; }); }
   } });
   else note.textContent = t('manual') + ' https://github.com/MustafaKemal0146/nehir/releases/tag/v' + u.tag;
-  const w = win({ id: 'dlg-update', title: `Nehir ${u.tag}`, icon: 'drop', body: [h('div.notes', null, u.notes || ''), note], buttons });
+  const w = win({ id: 'dlg-update', title: `Nehir ${u.tag}`, icon: 'drop', body: [releaseNotes(u.notes), note], buttons });
 }
 
 // ---------- Ağ optimizasyonu ----------

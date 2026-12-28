@@ -379,14 +379,20 @@ let mediaQueue = Promise.resolve(); // aynı sekmeye eşzamanlı yazımları sı
 function addMedia(tabId, info) {
   if (tabId < 0) return;
   mediaQueue = mediaQueue.then(async () => {
-    if (!(await getSettings()).sniff) return;
+    const settings = await getSettings();
+    if (!settings.sniff) return;
     const list = await readMedia(tabId);
     const key = normalizeKey(info.url);
-    const idx = list.findIndex((m) => m.key === key);
+    const idx = list.findIndex((m) => m.key === key && (info.kind !== 'hls' ||
+      (m.kind === 'hls' && m.frameId === info.frameId && m.documentId === info.documentId)));
     const entry = { ...info, key, name: info.name || guessName(info.url, info.type) };
     if (idx >= 0) {
       if ((info.size || 0) > (list[idx].size || 0)) { list[idx] = { ...list[idx], ...entry }; await writeMedia(tabId, list); }
       return;
+    }
+    if (entry.kind === 'hls' && settings.overlay && entry.frameId >= 0) {
+      const target = entry.documentId && !IS_FIREFOX ? { documentId: entry.documentId } : { frameId: entry.frameId };
+      api.tabs.sendMessage(tabId, { type: 'hlsDetected', stream: entry }, target).catch(() => {});
     }
     list.unshift(entry);
     if (list.length > 40) list.length = 40;
@@ -421,7 +427,7 @@ if (api.webRequest?.onHeadersReceived) {
       if (kind === 'media' && size > 0 && size < 300 * 1024) return; // küçük parçalar / önizlemeler
       let host = '';
       try { host = new URL(d.url).hostname; } catch {}
-      addMedia(d.tabId, { url: d.url, type: ct.split(';')[0], size, kind, time: Date.now(), pageOnly: PAGE_ONLY_HOSTS.test(host) });
+      addMedia(d.tabId, { frameId: d.frameId, documentId: d.documentId, url: d.url, type: ct.split(';')[0], size, kind, time: Date.now(), pageOnly: PAGE_ONLY_HOSTS.test(host) });
     },
     { urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'other', 'object', 'main_frame'] },
     ['responseHeaders'],
@@ -477,7 +483,11 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         case 'overlayState': {
           const s = await getSettings();
-          sendResponse({ enabled: !!s.overlay, lang: NehirI18n.getLang() });
+          // An early playlist request can precede the document_idle content script.
+          const media = s.sniff && s.overlay && sender.tab ? await readMedia(sender.tab.id) : [];
+          const streams = media.filter(m => m.kind === 'hls' && m.frameId === sender.frameId &&
+            (m.documentId ? m.documentId === sender.documentId : m.time >= msg.startedAt));
+          sendResponse({ enabled: !!s.overlay, sniff: !!s.sniff, streams, lang: NehirI18n.getLang() });
           break;
         }
         case 'formats': {
@@ -513,7 +523,7 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           if (sender.tab) {
             for (const m of msg.items || []) {
               const kind = classify(m.url, m.type || '');
-              if (kind || MEDIA_EXT.test(m.url)) addMedia(sender.tab.id, { url: m.url, type: m.type || '', size: 0, kind: kind || 'media', time: Date.now(), name: m.name });
+              if (kind || MEDIA_EXT.test(m.url)) addMedia(sender.tab.id, { frameId: sender.frameId, documentId: sender.documentId, pageOnly: PAGE_ONLY_HOSTS.test(new URL(m.url).hostname), url: m.url, type: m.type || '', size: 0, kind: kind || 'media', time: Date.now(), name: m.name });
             }
           }
           sendResponse({ ok: true });

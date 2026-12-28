@@ -2,6 +2,28 @@
 
 Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme [SemVer](https://semver.org/lang/tr/).
 
+## [2.0.1] — 2026-12-28
+
+### Video oynatıcısında otomatik indirme düğmesi
+
+Chrome ve Firefox eklentileri bir HLS yayını algıladığında Nehir simgesi eşleşen videonun sağ üstünde kendiliğinden görünür. Düğmeyi görmek için fareyi oynatıcının üzerine getirmen gerekmez. Video kalitesini seçebilir ya da yalnızca sesi indirebilirsin. İndirme sen seçim yaptığında başlar.
+
+- Hem `.m3u8` adresleri hem de HLS olarak bildirilen uzantısız yanıtlar tanınır.
+- Gömülü oynatıcılarda simge ilgili çerçevede gösterilir. Oynatıcı açıkça belirlenemediğinde eklenti menüsünden algılanan akışları inceleyebilirsin.
+- Düğmeyi çarpıyla kapatabilir veya eklenti ayarlarından devre dışı bırakabilirsin.
+
+### Daha okunaklı güncelleme notları
+
+Dört temada da güncelleme penceresi artık **Markdown** destekliyor. Başlıklar, listeler, tablolar, kod ve HTTPS bağlantıları biçimlendirilir. Nehir’in tema görselleri uygulamadan yüklenir. Harici görseller ve gömülü HTML çalıştırılmaz.
+
+### Kurulum
+
+Eklentiyi de **2.0.1** sürümüne güncelle. Paketlenmemiş eklenti kullanıyorsan dosyaları yeniledikten sonra tarayıcının eklentiler sayfasında **Yeniden yükle** düğmesine bas.
+
+Önceki sürümlerin güncelleme penceresinde bu notlar düz metin görünebilir. Yeni biçimlendirme 2.0.1 kurulduktan sonraki güncellemelerde görünür. Uygulama içinden imzalı kurulum yalnızca dpkg ile kurulan DEB paketlerinde kullanılabilir.
+
+[Linux kurulum rehberi](https://github.com/MustafaKemal0146/nehir/blob/v2.0.1/README.md) · [English guide](https://github.com/MustafaKemal0146/nehir/blob/v2.0.1/README.en.md)
+
 ## [2.0.0] — 2026-12-28
 
 Nehir 2.0, Linux için dört yeni görünüm, yenilenen tarayıcı eklentileri ve daha dayanıklı bir indirme motoruyla geliyor.

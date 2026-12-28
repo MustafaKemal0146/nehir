@@ -34,3 +34,8 @@ jobs:
           for f in extension/src/*.js; do node --check "$f"; done
           node tests/ui.mjs
           python3 tests/linux.py
+      - name: Markdown ve HLS düğmesi (Chromium)
+        working-directory: ui
+        run: |
+          npx playwright-core install chromium --no-shell
+          node tests/browser.mjs

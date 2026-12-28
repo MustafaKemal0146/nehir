@@ -1,0 +1,14 @@
+div.release-markdown:is(.notes,.release-notes) { white-space:normal; overflow-wrap:anywhere; line-height:1.5; user-select:text; }
+.release-markdown :is(h1,h2,h3,h4,h5,h6) { font-size:1.12em; font-weight:700; margin:1em 0 .4em; }
+.release-markdown :is(p,ul,ol,pre,blockquote,table) { margin:.6em 0; }
+.release-markdown > :first-child { margin-top:0; }
+.release-markdown :is(ul,ol) { padding-inline-start:1.6em; }
+.release-markdown ul { list-style:disc; }
+.release-markdown ol { list-style:decimal; }
+.release-markdown li { margin:.3em 0; }
+.release-markdown a { color:inherit; text-decoration:underline; cursor:pointer; }
+.release-markdown blockquote { padding-inline-start:.8em; border-inline-start:3px solid currentColor; }
+.release-markdown code { padding:1px 3px; min-height:0; width:auto; white-space:pre-wrap; font: .95em monospace; }
+.release-markdown table { width:100%; border-collapse:collapse; }
+.release-markdown :is(td,th) { padding:.4em; border:1px solid currentColor; white-space:normal; }
+.release-markdown img { width:100%; height:auto; }

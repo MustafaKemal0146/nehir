@@ -1,4 +1,4 @@
-# Linux · 2.0.0
+# Linux · 2.0.1
 
 ## Kullanım
 
@@ -23,7 +23,7 @@ packaging/build-linux.sh
 
 `dist/` altında Debian paketi, RPM ve sürüm ile mimariye bağlı PKGBUILD üretilir. Arch üzerinde RPM araçları yoksa `packaging/build-linux.sh --arch-only` kullanılabilir. Arch paketi için `cd dist` ile dizine geçip `makepkg -si` çalıştır. AUR'a gönderilecek .SRCINFO dosyasını `makepkg --printsrcinfo > .SRCINFO` ile üret. AUR'a gönderim otomatik yapılmaz.
 
-İmzalı bir sürümü güvenilir depo kopyasından `packaging/install.sh v2.0.0` ile kur. Sürümün GitHub'da yayımlanmış olması gerekir. Ubuntu ve Debian için apt, Fedora ailesi için dnf, openSUSE için zypper, Arch için makepkg seçilir. Diğer dağıtımlar, NixOS ve musl sistemler Flatpak yoluna yönlendirilir. Bu sistemlerde Flatpak desteği ayrıca gerekir. Yalnızca x86_64 paketi üretilir. Seçimi indirme yapmadan görmek için komuta `--print-plan` ekle.
+İmzalı bir sürümü güvenilir depo kopyasından `packaging/install.sh v2.0.1` ile kur. Sürümün GitHub'da yayımlanmış olması gerekir. Ubuntu ve Debian için apt, Fedora ailesi için dnf, openSUSE için zypper, Arch için makepkg seçilir. Diğer dağıtımlar, NixOS ve musl sistemler Flatpak yoluna yönlendirilir. Bu sistemlerde Flatpak desteği ayrıca gerekir. Yalnızca x86_64 paketi üretilir. Seçimi indirme yapmadan görmek için komuta `--print-plan` ekle.
 
 ## Dağıtım denemeleri
 
@@ -48,7 +48,7 @@ Docker içindeki yerel paket testlerinde iç içe kullanıcı ad alanları kıs�
 GNOME Platform 50 ve Flatpak kurulu bir sistemde `packaging/build-flatpak.sh` ile paketi üret. Çalışma ortamı için Flathub kullanılır. Yerel paketi şu şekilde kurup açabilirsin.
 
 ```sh
-flatpak install --user --bundle dist/nehir-2.0.0-x86_64.flatpak
+flatpak install --user --bundle dist/nehir-2.0.1-x86_64.flatpak
 flatpak run org.nehir.app
 ```
 
@@ -56,7 +56,7 @@ Dosya erişimi uygulamanın kendi alanı ve kullanıcının standart İndirilenl
 
 ## İmza ve yükseltme
 
-Sürüm iş akışı, sürüm etiketi ve Cargo.toml eşleştiğinde SHA-256 listesini Ed25519 ile imzalar. GitHub Actions ortamına PEM biçimindeki özel anahtarı `NEHIR_RELEASE_KEY` sırrı olarak sağla. Anahtarı depoya koyma. İmza, depodaki `packaging/release.pub` ile doğrulanmadan yayın adımı çalışmaz.
+Sürüm iş akışı, sürüm etiketi ve Cargo.toml eşleştiğinde paketleri GitHub Actions üzerinde oluşturur. İmzalama anahtarı tanımlı değilse dosyaları taslak sürüme ekler. Yayın için dosyaları doğrula, SHA-256 listesini yerelde Ed25519 ile imzala ve listeyle imzayı taslağa ekle. Otomatik imzalama isteğe bağlıdır. GitHub Actions ortamına PEM biçimindeki özel anahtarı `NEHIR_RELEASE_KEY` sırrı olarak sağla. Anahtarı depoya koyma. İmza, depodaki `packaging/release.pub` ile doğrulanmadan yayın adımı çalışmaz.
 
 Uygulama otomatik denetimi açılışta en fazla günde bir yapar. Ayarlar'dan elle de çalıştırılabilir. İmzalı paket kurulumu, dpkg tarafından yönetilen /usr/bin/nehir için etkindir. Program paketi önce normal kullanıcıyla doğrular, çalışan indirmeleri sıraya döndürür ve kayıtların sürüm etiketli yedeklerini kendi dizinlerine yazar. pkexec ile başlatılan yardımcı standart girdiden özel geçici dizinine aldığı kopyayı yeniden doğrular. Paket adı, mimari ve sürüm kontrol edilir. Başarıda uygulama yeniden başlar. Kurulum hatasında mevcut süreç kuyruğu sürdürür. dpkg kaynaklı sistem değişiklikleri için otomatik paket geri alma yoktur.
 

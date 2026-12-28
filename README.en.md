@@ -76,19 +76,21 @@ Choose **Settings → General → App theme**. Downloads continue while you swit
 
 ### 1. Install the app
 
-Download the file for your distribution from the [release page](https://github.com/MustafaKemal0146/nehir/releases/tag/v2.0.0). Run the matching command in the download directory.
+Download the file for your distribution from the [release page](https://github.com/MustafaKemal0146/nehir/releases/tag/v2.0.1). Run the matching command in the download directory.
 
 | Linux | Command |
 |---|---|
-| Ubuntu / Debian | `sudo apt install ./nehir_2.0.0_amd64.deb` |
-| Fedora | `sudo dnf install ./nehir-2.0.0-1.x86_64.rpm` |
-| openSUSE Tumbleweed | `sudo zypper install ./nehir-2.0.0-1.x86_64.rpm` |
-| Arch Linux | `sudo pacman -U ./nehir-bin-2.0.0-1-x86_64.pkg.tar.zst` |
-| Flatpak | `flatpak install --user --bundle ./nehir-2.0.0-x86_64.flatpak` |
+| Ubuntu / Debian | `sudo apt install ./nehir_2.0.1_amd64.deb` |
+| Fedora | `sudo dnf install ./nehir-2.0.1-1.x86_64.rpm` |
+| openSUSE Tumbleweed | `sudo zypper install ./nehir-2.0.1-1.x86_64.rpm` |
+| Arch Linux | `sudo pacman -U ./nehir-bin-2.0.1-1-x86_64.pkg.tar.zst` |
+| Flatpak | `flatpak install --user --bundle ./nehir-2.0.1-x86_64.flatpak` |
 
-To verify the signed checksums before installation, run `packaging/install.sh v2.0.0` from a trusted checkout. With Flatpak, open Nehir first. Tray integration, network tuning and browser auto-launch are unavailable. [Test matrix and package differences (Turkish)](docs/LINUX.md).
+To verify the signed checksums before installation, run `packaging/install.sh v2.0.1` from a trusted checkout. With Flatpak, open Nehir first. Tray integration, network tuning and browser auto-launch are unavailable. [Test matrix and package differences (Turkish)](docs/LINUX.md).
 
 Nehir checks for updates at startup at most once every 24 hours. Check manually in Settings at any time. In-app installation of signed updates requires a DEB installation managed by dpkg.
+
+When HLS (.m3u8) is detected, the Nehir button appears automatically over the matching video. Update and reload the extension as well. All four themes display formatted Markdown release notes.
 
 ### 2. Load the browser extension
 

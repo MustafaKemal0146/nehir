@@ -64,6 +64,15 @@ async fn fetch(url: &str, max: usize) -> Res<Vec<u8>> {
 }
 
 #[tauri::command]
+pub fn open_release_url(url: String) -> Res<()> {
+    let target = url::Url::parse(&url).map_err(|_| "url")?;
+    if target.scheme() != "https" || !target.username().is_empty() || target.password().is_some() {
+        return Err("url".into());
+    }
+    nehir_core::platform::open_path(std::path::Path::new(target.as_str()))
+}
+
+#[tauri::command]
 pub async fn check_update(state: State<'_, AppState>, manual: bool) -> Res<serde_json::Value> {
     let m = &state.downloads;
     let s = m.settings();

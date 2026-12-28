@@ -76,19 +76,21 @@ Tarayıcı eklentisi indirmeyi yakalar ve paralel bağlantılarla indirmesi içi
 
 ### 1. Uygulamayı kur
 
-[Sürüm sayfasından](https://github.com/MustafaKemal0146/nehir/releases/tag/v2.0.0) dağıtımına uygun dosyayı indir. Dosyayı indirdiğin dizinde ilgili komutu çalıştır.
+[Sürüm sayfasından](https://github.com/MustafaKemal0146/nehir/releases/tag/v2.0.1) dağıtımına uygun dosyayı indir. Dosyayı indirdiğin dizinde ilgili komutu çalıştır.
 
 | Linux | Komut |
 |---|---|
-| Ubuntu / Debian | `sudo apt install ./nehir_2.0.0_amd64.deb` |
-| Fedora | `sudo dnf install ./nehir-2.0.0-1.x86_64.rpm` |
-| openSUSE Tumbleweed | `sudo zypper install ./nehir-2.0.0-1.x86_64.rpm` |
-| Arch Linux | `sudo pacman -U ./nehir-bin-2.0.0-1-x86_64.pkg.tar.zst` |
-| Flatpak | `flatpak install --user --bundle ./nehir-2.0.0-x86_64.flatpak` |
+| Ubuntu / Debian | `sudo apt install ./nehir_2.0.1_amd64.deb` |
+| Fedora | `sudo dnf install ./nehir-2.0.1-1.x86_64.rpm` |
+| openSUSE Tumbleweed | `sudo zypper install ./nehir-2.0.1-1.x86_64.rpm` |
+| Arch Linux | `sudo pacman -U ./nehir-bin-2.0.1-1-x86_64.pkg.tar.zst` |
+| Flatpak | `flatpak install --user --bundle ./nehir-2.0.1-x86_64.flatpak` |
 
-İmzalı dosya listesini doğrulayarak kurmak için güvendiğin kaynak kopyasında `packaging/install.sh v2.0.0` çalıştır. Flatpak kullanıyorsan önce Nehir’i aç. Tepsi, ağ optimizasyonu ve tarayıcıdan otomatik başlatma bu pakette yok. [Test sonuçları ve paket farkları](docs/LINUX.md).
+İmzalı dosya listesini doğrulayarak kurmak için güvendiğin kaynak kopyasında `packaging/install.sh v2.0.1` çalıştır. Flatpak kullanıyorsan önce Nehir’i aç. Tepsi, ağ optimizasyonu ve tarayıcıdan otomatik başlatma bu pakette yok. [Test sonuçları ve paket farkları](docs/LINUX.md).
 
 Nehir açılışta en fazla 24 saatte bir yeni sürüm arar. Ayarlar’dan istediğin zaman kontrol edebilirsin. Uygulama içinden imzalı güncelleme kurulumu yalnızca dpkg ile kurulan DEB paketinde kullanılabilir.
+
+HLS (.m3u8) algılandığında Nehir düğmesi eşleşen videonun üzerinde otomatik görünür. Eklentiyi de güncelleyip yeniden yükle. Dört tema da güncelleme notlarını Markdown biçiminde gösterir.
 
 ### 2. Tarayıcı eklentisini yükle
 

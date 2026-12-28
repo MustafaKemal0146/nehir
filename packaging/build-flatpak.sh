@@ -15,7 +15,8 @@ app=$work/app
 flatpak build-init "$app" "$id" "$runtime" "$runtime" "$branch"
 install -Dm755 "${REL:-target/release}/nehir" "$app/files/bin/nehir"
 install -Dm644 LICENSE "$app/files/share/licenses/$id/LICENSE"
-install -Dm644 assets/nehir.svg "$app/files/share/icons/hicolor/scalable/apps/$id.svg"
+# Export portable PNG icons even on runners without an SVG loader.
+install -Dm644 assets/nehir.svg "$app/files/share/nehir/nehir.svg"
 for s in 16 32 48 96 128 256 512; do
   install -Dm644 "assets/nehir-$s.png" "$app/files/share/icons/hicolor/${s}x${s}/apps/$id.png"
 done

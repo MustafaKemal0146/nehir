@@ -115,7 +115,7 @@ function makeMock() {
     clearFinished: async () => { for (const d of [...items]) if (['completed', 'cancelled', 'failed'].includes(d.state)) { items.splice(items.indexOf(d), 1); emit('download-removed', d.id); } },
     getSettings: async () => ({ ...settings }),
     setSettings: async (s) => { settings = { ...s }; emit('settings-changed', settings); return settings; },
-    status: async () => ({ version: '2.0.0', language: new URLSearchParams(location.search).get('lang') || (settings.language === 'auto' ? ((navigator.language || 'en').toLowerCase().startsWith('tr') ? 'tr' : 'en') : settings.language), ytdlp: false, port: 48213, listening: true, extension_path: '/opt/nehir/extension/chrome', extensions_seen: { chrome: Math.floor(Date.now() / 1000) - 20 } }),
+    status: async () => ({ version: '2.0.1', language: new URLSearchParams(location.search).get('lang') || (settings.language === 'auto' ? ((navigator.language || 'en').toLowerCase().startsWith('tr') ? 'tr' : 'en') : settings.language), ytdlp: false, port: 48213, listening: true, extension_path: '/opt/nehir/extension/chrome', extensions_seen: { chrome: Math.floor(Date.now() / 1000) - 20 } }),
     openFile: async () => {}, openFolder: async () => {},
     installYtdlp: async () => { await new Promise((r) => setTimeout(r, 900)); },
     pickFolder: async () => '/home/kullanici/Videolar',

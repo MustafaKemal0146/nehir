@@ -35,9 +35,6 @@
   document.addEventListener('loadedmetadata', scan, true);
   document.addEventListener('playing', scan, true);
 
-  // ---- İndirme düğmesi ----
-  if (window.top !== window) return; // yalnızca ana çerçevede; iframe içindeki videolar sayfa adresiyle indirilir
-
   // ---- Dosya özeti (SHA-256 vb.) bulma ----
   // Arka plan betiği, bu sayfadan başlatılan bir indirme için sorar. Sayfada dosya adının yakınında yazan özet
   // aranır; bulunamazsa sayfadaki SHA256SUMS / *.sha256 bağlantıları döndürülür (arka plan onları okur).
@@ -108,7 +105,13 @@
     return false;
   });
 
-  let enabled = true;
+  // ---- İndirme düğmesi ----
+  let enabled = false;
+  let sniff = true;
+  const streams = new Map();
+  const streamFor = new WeakMap();
+  let page = location.href;
+  let activeHls = null;
   // Çarpıyla kapatılan sayfa adresi. Yalnızca bu sayfa yüklemesi için geçerlidir (kalıcı değil):
   // sayfa yenilenince ya da başka videoya geçilince (adres değişince) düğme geri gelir.
   let closedFor = null;
@@ -189,6 +192,10 @@
 
   function currentTarget() {
     const src = current?.currentSrc || current?.src || '';
+    const stream = streamFor.get(current);
+    if (sniff && stream && streams.has(stream.url) && stream.src === src && stream.page === location.href) {
+      return { direct: false, url: stream.pageOnly ? location.href : stream.url };
+    }
     // blob: ve parçalı akışlarda sayfa adresi yt-dlp'ye verilir; düz dosyada doğrudan adres.
     const direct = /^https?:/i.test(src) && /\.(mp4|webm|mkv|mov|m4v|mp3|m4a|ogg)(\?|#|$)/i.test(src);
     return { direct, url: direct ? src : location.href };
@@ -246,16 +253,23 @@
     mainBtn.title = I.t('ovTitle');
   };
 
-  Promise.resolve(I.ready).then(() => send({ type: 'overlayState' })).then((s) => {
+  Promise.resolve(I.ready).then(() => send({ type: 'overlayState', startedAt: performance.timeOrigin })).then((s) => {
     if (s?.lang) I.setLang(s.lang);
     labels();
     enabled = s?.enabled ?? true;
-    if (!enabled) box.style.display = 'none';
+    sniff = s?.sniff ?? true;
+    for (const entry of s?.streams || []) remember(entry);
+    refreshHls();
   });
   try {
     api.storage.onChanged.addListener((ch, area) => {
       if (area !== 'local') return;
-      if (ch.settings) { enabled = ch.settings.newValue?.overlay ?? true; if (!enabled) box.style.display = 'none'; }
+      if (ch.settings) {
+        enabled = ch.settings.newValue?.overlay ?? true;
+        sniff = ch.settings.newValue?.sniff ?? true;
+        if (!enabled || !sniff) resetHls();
+        else refreshHls();
+      }
       if (ch.appLanguage) { I.setLang(ch.appLanguage.newValue); labels(); }
     });
   } catch {}
@@ -264,15 +278,67 @@
   let hideTimer = null;
   const closeMenu = () => { menu.classList.remove('open'); formatsToken++; };
 
+  function resetHls() {
+    streams.clear();
+    activeHls = null;
+    current = null;
+    box.style.display = 'none';
+    closeMenu();
+  }
+
+  function remember(stream) {
+    if (!sniff || !/^https?:\/\//i.test(stream?.url)) return;
+    if (page !== location.href) { resetHls(); page = location.href; }
+    streams.set(stream.url, stream);
+    if (streams.size > 40) streams.delete(streams.keys().next().value);
+  }
+
+  // Match an explicit source first. For MediaSource, avoid assigning an unrelated
+  // playlist to a player when more than one video could own the request.
+  function refreshHls() {
+    if (page !== location.href) { resetHls(); page = location.href; }
+    if (!enabled || !sniff || !streams.size || menu.classList.contains('open')) return;
+    const videos = [...document.querySelectorAll('video')];
+    const source = v => v.currentSrc || v.src || '';
+    const playing = videos.filter(v => !v.paused && !v.ended);
+    const candidates = playing.length ? playing : videos;
+    const video = candidates.find(v => streams.has(source(v))) ||
+      (candidates.length === 1 && /^(blob:|$)/i.test(source(candidates[0])) ? candidates[0] : null);
+    if (!video) {
+      if (current && current === activeHls) { box.style.display = 'none'; current = null; }
+      activeHls = null;
+      return;
+    }
+    const src = source(video);
+    const previous = streamFor.get(video);
+    const entry = streams.get(src) || (previous?.src === src && previous.page === page && streams.has(previous.url)
+      ? previous : [...streams.values()].sort((a,b) => a.time - b.time)[0]);
+    streamFor.set(video, { ...entry, src, page });
+    activeHls = video;
+    show(video);
+  }
+
+  api.runtime.onMessage.addListener((msg, sender) => {
+    if (sender.id !== api.runtime.id || msg?.type !== 'hlsDetected') return;
+    remember(msg.stream);
+    refreshHls();
+  });
+  for (const event of ['playing', 'loadedmetadata', 'resize', 'emptied']) {
+    document.addEventListener(event, refreshHls, true);
+  }
+  new MutationObserver(() => { if (streams.size) refreshHls(); })
+    .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+  addEventListener('popstate', refreshHls);
+
   function place(video) {
     const r = video.getBoundingClientRect();
-    if (r.width < 240 || r.height < 140 || r.bottom < 0 || r.top > innerHeight) { box.style.display = 'none'; closeMenu(); return; }
+    if (!enabled || !video.isConnected || r.right <= 0 || r.left >= innerWidth || r.width < 240 || r.height < 140 || r.bottom < 0 || r.top > innerHeight) { box.style.display = 'none'; closeMenu(); return; }
     box.style.display = 'block';
     box.style.top = Math.max(10, r.top + 12) + 'px';
     box.style.left = Math.max(10, Math.min(innerWidth - 46, r.right - 46)) + 'px';
   }
   function show(video) {
-    if (!enabled) return;
+    if (!enabled || (window.top !== window && video !== activeHls)) return;
     if (closedFor !== null) {
       if (closedFor === location.href) return; // bu video için kapatıldı
       closedFor = null;                          // başka videoya/sayfaya geçildi: geri gelsin
@@ -283,7 +349,7 @@
   }
   function scheduleHide() {
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => { if (!menu.classList.contains('open')) { box.style.display = 'none'; current = null; } }, 1800);
+    hideTimer = setTimeout(() => { if (!menu.classList.contains('open') && current !== activeHls) { box.style.display = 'none'; current = null; refreshHls(); } }, 1800);
   }
 
   document.addEventListener('mouseover', (e) => {
@@ -305,6 +371,7 @@
   });
   $('.x').addEventListener('click', (e) => {
     e.preventDefault(); e.stopPropagation();
+    current = null;
     closedFor = location.href; // kalıcı değil: yenileyince ya da başka videoya geçince geri gelir
     box.style.display = 'none';
     closeMenu();
