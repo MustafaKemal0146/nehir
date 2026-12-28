@@ -16,6 +16,9 @@ default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
+reqwest = {version="0.12",default-features=false,features=["rustls-tls"]}
+sha2="0.10"
+tempfile="3"
 nehir-core = { path = "../nehir-core" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
@@ -33,11 +36,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 dirs = "5"
 url = "2"
-
-[target.'cfg(windows)'.dependencies]
-# Windows bildirimleri: tıklama ve düğme geri çağrısı için doğrudan WinRT toast.
-tauri-winrt-notification = "0.8"
-winreg = "0.55"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

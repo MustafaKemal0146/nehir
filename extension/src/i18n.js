@@ -5,6 +5,7 @@
   const api = g.browser ?? g.chrome;
 
   const TR = {
+    linksTitle:"Sayfadaki bağlantıları indir", query:"Ada veya adrese göre süz", type:"Tüm türler", selectAll:"Görünenleri seç", sendLinks:"Seçilenleri gönder", emptyLinks:"Bağlantı bulunamadı",
     statusOnline: 'Bağlı', statusOffline: 'Nehir çalışmıyor',
     launch: 'Nehir’i başlat', launchFailed: 'Uygulama başlatılamadı. Nehir kurulu mu?',
     pageVideo: 'Videoyu indir', pageAudio: 'MP3 indir', pageNotSupported: 'Bu sayfa desteklenmiyor',
@@ -22,6 +23,7 @@
     stCompleted: 'Tamamlandı', stFailed: 'Başarısız', stCancelled: 'İptal edildi',
   };
   const EN = {
+    linksTitle:"Download page links", query:"Filter by name or URL", type:"All types", selectAll:"Select visible", sendLinks:"Send selected", emptyLinks:"No links found",
     statusOnline: 'Connected', statusOffline: 'Nehir is not running',
     launch: 'Start Nehir', launchFailed: 'Could not start the app. Is Nehir installed?',
     pageVideo: 'Download video', pageAudio: 'Download MP3', pageNotSupported: 'This page is not supported',

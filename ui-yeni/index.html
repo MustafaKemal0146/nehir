@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <script src="/gecis.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nehir</title>
+  <link rel="icon" href="/src/logo.png">
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <div id="app">
+    <header id="title" data-tauri-drag-region>
+      <img src="/src/logo.png" alt="" width="18" height="18">
+      <strong data-tauri-drag-region>Nehir</strong>
+      <nav id="menubar"></nav>
+      <div class="gap" data-tauri-drag-region></div>
+      <label id="find"><span data-px="scan"></span><input id="search" type="search" data-i18n-ph="search"></label>
+      <div id="winctl">
+        <button id="win-min" data-i18n-title="win.min"><svg width="10" height="10"><path d="M1 8h8v1.6H1z"/></svg></button>
+        <button id="win-max" data-i18n-title="win.max"><svg width="10" height="10"><path d="M0 0h10v10H0zM1.2 3v5.8h7.6V3z" fill-rule="evenodd"/></svg></button>
+        <button id="win-close" data-i18n-title="win.close"><svg width="10" height="10"><path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" stroke-width="1.8"/></svg></button>
+      </div>
+    </header>
+
+    <div id="tools">
+      <div id="toolbar" role="toolbar"></div>
+      <div id="meter"><canvas id="meter-cv"></canvas><div><b id="meter-v">0</b><span id="meter-u"></span></div></div>
+    </div>
+
+    <aside id="tree"></aside>
+    <main>
+      <div id="head"></div>
+      <div id="list" tabindex="0" role="listbox" aria-multiselectable="true"></div>
+      <div id="empty" hidden>
+        <canvas width="192" height="96"></canvas>
+        <div><h2 data-i18n="empty.title"></h2><p data-i18n="empty.text"></p><button class="btn main" id="empty-add"></button></div>
+      </div>
+    </main>
+
+    <section id="pane">
+      <div id="pane-head"><div id="tabs" role="tablist"></div><div id="pane-name"></div><button id="pane-x"></button></div>
+      <div id="pane-body"></div>
+    </section>
+
+    <footer id="status">
+      <span id="st-count"></span>
+      <span class="gap"></span>
+      <button id="st-after"></button>
+      <label id="st-limit"><span data-px="gauge"></span><select id="quick-limit" data-i18n-title="settings.speed"></select></label>
+      <button id="st-net"><i class="lamp"></i><span data-i18n="nav.network"></span></button>
+      <button id="st-browser"><i class="lamp"></i><span data-i18n="nav.browser"></span></button>
+    </footer>
+  </div>
+  <div id="toasts" aria-live="polite"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

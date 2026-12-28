@@ -25,6 +25,7 @@ pub struct VideoOpts {
     pub cookie_file: Option<PathBuf>,
     pub ytdlp: PathBuf,
     pub connections: u32,
+    pub rate: u64,
     /// Ara dosyaların (.part, .f616.mp4, .f251.webm) tutulduğu gizli klasör. Bitmiş dosya `out_dir`'e taşınır.
     pub work_dir: PathBuf,
     /// Verilirse çıktı dosya adı bu gövdeden üretilir (uzantı yt-dlp'den gelir); yoksa video başlığı.
@@ -45,7 +46,6 @@ pub fn locate_ytdlp(custom: &str, paths: &Paths) -> Option<PathBuf> {
         candidates.push(PathBuf::from(custom));
     }
     candidates.push(paths.bin_dir().join(exe_name("yt-dlp")));
-    #[cfg(unix)]
     {
         if let Some(home) = dirs::home_dir() {
             candidates.push(home.join(".local/bin/yt-dlp"));
@@ -58,7 +58,11 @@ pub fn locate_ytdlp(custom: &str, paths: &Paths) -> Option<PathBuf> {
 
 pub fn locate_ffmpeg(paths: &Paths) -> Option<PathBuf> {
     let own = paths.bin_dir().join(exe_name("ffmpeg"));
-    if is_exec(&own) { Some(own) } else { which("ffmpeg") }
+    if is_exec(&own) {
+        Some(own)
+    } else {
+        which("ffmpeg")
+    }
 }
 
 /// YouTube'un imza/n-challenge'ını çözmek için yt-dlp'nin kullandığı JS çalışma ortamı.
@@ -67,7 +71,11 @@ pub fn locate_deno(paths: &Paths) -> Option<PathBuf> {
     if is_exec(&own) {
         return Some(own);
     }
-    which("deno").or_else(|| dirs::home_dir().map(|h| h.join(".deno").join("bin").join(exe_name("deno"))).filter(|p| is_exec(p)))
+    which("deno").or_else(|| {
+        dirs::home_dir()
+            .map(|h| h.join(".deno").join("bin").join(exe_name("deno")))
+            .filter(|p| is_exec(p))
+    })
 }
 
 /// Eklentiden gelen çerezleri yt-dlp'nin okuduğu Netscape biçiminde yazar (0600).
@@ -115,14 +123,16 @@ pub fn stage_for(line: &str) -> Option<String> {
         let lower = name.to_ascii_lowercase();
         let re_audio = regex::Regex::new(r"\.f[0-9a-z\-]+\.(m4a|webm|opus|mp3|aac|ogg)$").unwrap();
         let re_part = regex::Regex::new(r"\.f[0-9a-z\-]+\.[a-z0-9]+$").unwrap();
-        return Some(if re_audio.is_match(&lower) {
-            "audio"
-        } else if re_part.is_match(&lower) {
-            "video"
-        } else {
-            "downloading"
-        }
-        .into());
+        return Some(
+            if re_audio.is_match(&lower) {
+                "audio"
+            } else if re_part.is_match(&lower) {
+                "video"
+            } else {
+                "downloading"
+            }
+            .into(),
+        );
     }
     if line.starts_with("[Merger]") {
         return Some("merging".into());
@@ -168,7 +178,11 @@ fn parse_progress(line: &str) -> Option<VideoProgress> {
     let num = |s: &str| s.parse::<f64>().ok();
     let downloaded = num(p[0]).unwrap_or(0.0).max(0.0) as u64;
     let total = num(p[1]).or_else(|| num(p[2])).map(|t| t as i64).unwrap_or(-1);
-    Some(VideoProgress { downloaded, total, speed: num(p[3]).unwrap_or(0.0).max(0.0) })
+    Some(VideoProgress {
+        downloaded,
+        total,
+        speed: num(p[3]).unwrap_or(0.0).max(0.0),
+    })
 }
 
 /// yt-dlp'yi çalıştırır; bitince oluşan dosyanın yolunu döndürür.
@@ -186,18 +200,35 @@ pub async fn run(
         None => "%(title).150B [%(id)s].%(ext)s".to_string(),
     };
     let mut args: Vec<String> = vec![
-        "--newline".into(), "--no-playlist".into(), "--no-colors".into(), "--progress".into(),
-        "--no-simulate".into(), "--no-mtime".into(), "--no-quiet".into(), "--no-warnings".into(),
-        "-N".into(), opts.connections.clamp(1, 8).to_string(),
-        "-P".into(), format!("home:{}", opts.out_dir.display()),
-        "-P".into(), format!("temp:{}", opts.work_dir.display()),
-        "-o".into(), template,
+        "--newline".into(),
+        "--no-playlist".into(),
+        "--no-colors".into(),
+        "--progress".into(),
+        "--no-simulate".into(),
+        "--no-mtime".into(),
+        "--no-quiet".into(),
+        "--no-warnings".into(),
+        "-N".into(),
+        opts.connections.clamp(1, 8).to_string(),
+        "-P".into(),
+        format!("home:{}", opts.out_dir.display()),
+        "-P".into(),
+        format!("temp:{}", opts.work_dir.display()),
+        "-o".into(),
+        template,
         "--progress-template".into(),
-        "download:NEHIRP|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s".into(),
-        "--print".into(), "after_move:filepath".into(),
-        "--print".into(), "before_dl:NEHIRTITLE|%(title)s".into(),
-        "--print".into(), "before_dl:NEHIRFMT|%(resolution)s|%(ext)s|%(vcodec)s|%(acodec)s|%(filesize_approx)s".into(),
+        "download:NEHIRP|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s"
+            .into(),
+        "--print".into(),
+        "after_move:filepath".into(),
+        "--print".into(),
+        "before_dl:NEHIRTITLE|%(title)s".into(),
+        "--print".into(),
+        "before_dl:NEHIRFMT|%(resolution)s|%(ext)s|%(vcodec)s|%(acodec)s|%(filesize_approx)s".into(),
     ];
+    if opts.rate > 0 {
+        args.extend(["--limit-rate".into(), opts.rate.to_string()]);
+    }
     args.extend(format_args(&opts.quality));
     if let Some(ff) = locate_ffmpeg(paths) {
         args.extend(["--ffmpeg-location".into(), ff.to_string_lossy().into_owned()]);
@@ -329,7 +360,12 @@ fn newest_file(dir: &Path) -> Option<PathBuf> {
 }
 
 async fn download_bytes(client: &reqwest::Client, url: &str, mut on_bytes: impl FnMut(u64, u64)) -> Result<Vec<u8>, String> {
-    let mut r = client.get(url).send().await.and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?;
+    let mut r = client
+        .get(url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.to_string())?;
     let total = r.content_length().unwrap_or(0);
     let mut buf = Vec::with_capacity(total as usize);
     let mut last = std::time::Instant::now();
@@ -349,51 +385,76 @@ async fn install_binary(paths: &Paths, name: &str, data: Vec<u8>) -> Result<Path
     tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
     let file = exe_name(name);
     let target = dir.join(&file);
-    let tmp = dir.join(format!("{file}.tmp"));
-    tokio::fs::write(&tmp, &data).await.map_err(|e| e.to_string())?;
-    crate::platform::set_unix_mode(&tmp, 0o755).map_err(|e| e.to_string())?;
-    tokio::fs::rename(&tmp, &target).await.map_err(|e| e.to_string())?;
+    crate::settings::write_atomic(&target, &data, 0o755).map_err(|e| e.to_string())?;
     Ok(target)
 }
 
-#[cfg(windows)]
-const YTDLP_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
-#[cfg(not(windows))]
+#[cfg(target_arch = "aarch64")]
+const YTDLP_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64";
+#[cfg(not(target_arch = "aarch64"))]
 const YTDLP_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux";
 
-#[cfg(windows)]
-const DENO_URL: &str = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip";
-#[cfg(not(windows))]
+#[cfg(target_arch = "aarch64")]
+const DENO_URL: &str = "https://github.com/denoland/deno/releases/latest/download/deno-aarch64-unknown-linux-gnu.zip";
+#[cfg(not(target_arch = "aarch64"))]
 const DENO_URL: &str = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip";
 
-/// yt-dlp'nin bağımsız ikilisini (Linux'ta `yt-dlp_linux`, Windows'ta `yt-dlp.exe`) kullanıcı dizinine
-/// indirir (kullanıcı isteğiyle). YouTube için gereken `deno` JS çalışma ortamı da (yoksa) birlikte kurulur.
+/// Yayımcının özetini dosya adıyla birlikte doğrula.
+fn digest_ok(data: &[u8], manifest: &str, name: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    let digest = format!("{:x}", Sha256::digest(data));
+    manifest.lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        fields.next() == Some(&digest) && fields.next().is_some_and(|v| v.trim_start_matches('*') == name) && fields.next().is_none()
+    })
+}
+
+async fn verified(client: &reqwest::Client, url: &str, progress: impl FnMut(u64, u64)) -> Result<Vec<u8>, String> {
+    let (dir, name) = url.rsplit_once('/').unwrap();
+    let sums = if url == DENO_URL {
+        format!("{url}.sha256sum")
+    } else {
+        format!("{dir}/SHA2-256SUMS")
+    };
+    let manifest = client
+        .get(sums)
+        .timeout(std::time::Duration::from_secs(30))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let data = download_bytes(client, url, progress).await?;
+    if !digest_ok(&data, &manifest, name) {
+        return Err("SHA-256".into());
+    }
+    Ok(data)
+}
+
 pub async fn install_ytdlp(client: &reqwest::Client, paths: &Paths, on_progress: impl Fn(InstallProgress)) -> Result<PathBuf, String> {
     let need_deno = locate_deno(paths).is_none();
-    #[cfg(windows)]
-    let need_ffmpeg = locate_ffmpeg(paths).is_none();
-    #[cfg(not(windows))]
-    let need_ffmpeg = false;
-    let steps = 1 + need_deno as u32 + need_ffmpeg as u32;
+    let steps = 1 + need_deno as u32;
     let on_progress = &on_progress;
-    let report = |name: &'static str, step: u32| move |done: u64, total: u64| on_progress(InstallProgress { name: name.into(), step, steps, done, total });
-    let bytes = download_bytes(client, YTDLP_URL, report("yt-dlp", 1)).await?;
+    let report = |name: &'static str, step: u32| {
+        move |done: u64, total: u64| {
+            on_progress(InstallProgress {
+                name: name.into(),
+                step,
+                steps,
+                done,
+                total,
+            })
+        }
+    };
+    let bytes = verified(client, YTDLP_URL, report("yt-dlp", 1)).await?;
     if bytes.len() < 1_000_000 {
         return Err("İndirilen yt-dlp beklenenden küçük".into());
     }
     let target = install_binary(paths, "yt-dlp", bytes).await?;
     if need_deno {
-        // deno olmadan YouTube bazı biçimleri vermez; hata yt-dlp kurulumunu engellemesin.
-        if let Err(e) = install_deno(client, paths, report("deno", 2)).await {
-            tracing::warn!("deno kurulamadı: {e}");
-        }
-    }
-    #[cfg(windows)]
-    if need_ffmpeg {
-        // ffmpeg olmadan yt-dlp yalnızca tek dosyalı (düşük çözünürlüklü) biçimleri indirebilir; yine de engel olmasın.
-        if let Err(e) = install_ffmpeg(client, paths, report("ffmpeg", steps)).await {
-            tracing::warn!("ffmpeg kurulamadı: {e}");
-        }
+        install_deno(client, paths, report("deno", 2)).await?;
     }
     Ok(target)
 }
@@ -404,7 +465,11 @@ fn read_zip_entry(zip_bytes: &[u8], suffix: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).map_err(|e| e.to_string())?;
     let idx = (0..z.len())
-        .find(|&i| z.name_for_index(i).map(|n| n == suffix || n.ends_with(&format!("/{suffix}"))).unwrap_or(false))
+        .find(|&i| {
+            z.name_for_index(i)
+                .map(|n| n == suffix || n.ends_with(&format!("/{suffix}")))
+                .unwrap_or(false)
+        })
         .ok_or_else(|| format!("zip içinde {suffix} yok"))?;
     let mut f = z.by_index(idx).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
@@ -413,45 +478,57 @@ fn read_zip_entry(zip_bytes: &[u8], suffix: &str) -> Result<Vec<u8>, String> {
 }
 
 async fn install_deno(client: &reqwest::Client, paths: &Paths, on_bytes: impl FnMut(u64, u64)) -> Result<(), String> {
-    let zip_bytes = download_bytes(client, DENO_URL, on_bytes).await?;
+    let zip_bytes = verified(client, DENO_URL, on_bytes).await?;
     let name = exe_name("deno");
-    let bin = tokio::task::spawn_blocking(move || read_zip_entry(&zip_bytes, &name)).await.map_err(|e| e.to_string())??;
+    let bin = tokio::task::spawn_blocking(move || read_zip_entry(&zip_bytes, &name))
+        .await
+        .map_err(|e| e.to_string())??;
     if bin.len() < 1_000_000 {
         return Err("deno beklenenden küçük".into());
     }
     install_binary(paths, "deno", bin).await.map(|_| ())
 }
 
-/// Windows: yt-dlp'nin önerdiği ffmpeg derlemesi. Linux'ta ffmpeg'i paket yöneticisi sağlar (`apt install ffmpeg`);
-/// Windows'ta yoktur ve ffmpeg olmadan ses/görüntü birleştirilemez (yalnızca düşük çözünürlük iner).
-#[cfg(windows)]
-const FFMPEG_URL: &str = "https://github.com/yt-dlp/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip";
-
-#[cfg(windows)]
-async fn install_ffmpeg(client: &reqwest::Client, paths: &Paths, on_bytes: impl FnMut(u64, u64)) -> Result<(), String> {
-    let zip_bytes = download_bytes(client, FFMPEG_URL, on_bytes).await?;
-    for name in ["ffmpeg", "ffprobe"] {
-        let (zb, entry) = (zip_bytes.clone(), format!("bin/{}", exe_name(name)));
-        let bin = tokio::task::spawn_blocking(move || read_zip_entry(&zb, &entry)).await.map_err(|e| e.to_string())??;
-        if bin.len() < 1_000_000 {
-            return Err(format!("{name} beklenenden küçük"));
-        }
-        install_binary(paths, name, bin).await?;
-    }
-    Ok(())
-}
-
 /// yt-dlp hatası ağ kaynaklı ve sonra düzelebilir mi? (Desteklenmeyen adres, 4xx, giriş/DRM gibi kalıcı hatalar değil.)
 pub fn is_transient_error(msg: &str) -> bool {
     let m = msg.to_ascii_lowercase();
-    const PERMANENT: &[&str] = &["unsupported url", "http error 4", "private video", "sign in", "log in", "login", "drm", "not available", "removed", "copyright", "age-restricted", "members-only"];
+    const PERMANENT: &[&str] = &[
+        "unsupported url",
+        "http error 4",
+        "private video",
+        "sign in",
+        "log in",
+        "login",
+        "drm",
+        "not available",
+        "removed",
+        "copyright",
+        "age-restricted",
+        "members-only",
+    ];
     if PERMANENT.iter().any(|p| m.contains(p)) {
         return false;
     }
     const NETWORK: &[&str] = &[
-        "timed out", "timeout", "connection reset", "connection aborted", "connection refused", "temporary failure", "name or service not known",
-        "network is unreachable", "unable to download", "http error 5", "incomplete read", "remote end closed", "eof occurred", "getaddrinfo",
-        "ssl", "transporterror", "read error", "bad gateway", "service unavailable",
+        "timed out",
+        "timeout",
+        "connection reset",
+        "connection aborted",
+        "connection refused",
+        "temporary failure",
+        "name or service not known",
+        "network is unreachable",
+        "unable to download",
+        "http error 5",
+        "incomplete read",
+        "remote end closed",
+        "eof occurred",
+        "getaddrinfo",
+        "ssl",
+        "transporterror",
+        "read error",
+        "bad gateway",
+        "service unavailable",
     ];
     NETWORK.iter().any(|p| m.contains(p))
 }
@@ -473,19 +550,34 @@ pub struct FormatList {
 /// `yt-dlp -J` çıktısından çözünürlük seçeneklerini çıkarır (en yüksek çözünürlük önce).
 /// Boyut = o çözünürlükteki en büyük görüntü + (görüntü sessizse) en iyi ses.
 pub fn parse_formats(info: &serde_json::Value) -> FormatList {
-    let size_of = |f: &serde_json::Value| f.get("filesize").and_then(|v| v.as_u64()).or_else(|| f.get("filesize_approx").and_then(|v| v.as_f64()).map(|v| v as u64));
+    let size_of = |f: &serde_json::Value| {
+        f.get("filesize")
+            .and_then(|v| v.as_u64())
+            .or_else(|| f.get("filesize_approx").and_then(|v| v.as_f64()).map(|v| v as u64))
+    };
     let formats = info.get("formats").and_then(|f| f.as_array()).cloned().unwrap_or_default();
     let none = |f: &serde_json::Value, key: &str| f.get(key).and_then(|v| v.as_str()).map(|s| s == "none").unwrap_or(false);
-    let best_audio = formats.iter().filter(|f| none(f, "vcodec") && !none(f, "acodec")).filter_map(size_of).max().unwrap_or(0);
+    let best_audio = formats
+        .iter()
+        .filter(|f| none(f, "vcodec") && !none(f, "acodec"))
+        .filter_map(size_of)
+        .max()
+        .unwrap_or(0);
     let mut by_height: std::collections::BTreeMap<u32, FormatOption> = std::collections::BTreeMap::new();
     for f in formats.iter().filter(|f| !none(f, "vcodec")) {
-        let Some(h) = f.get("height").and_then(|v| v.as_u64()).map(|h| h as u32).filter(|h| *h > 0) else { continue };
+        let Some(h) = f.get("height").and_then(|v| v.as_u64()).map(|h| h as u32).filter(|h| *h > 0) else {
+            continue;
+        };
         let mut size = size_of(f);
         if let (Some(s), true) = (size, none(f, "acodec")) {
             size = Some(s + best_audio);
         }
         let ext = f.get("ext").and_then(|v| v.as_str()).unwrap_or("mp4").to_string();
-        let entry = by_height.entry(h).or_insert(FormatOption { height: h, size: None, ext: ext.clone() });
+        let entry = by_height.entry(h).or_insert(FormatOption {
+            height: h,
+            size: None,
+            ext: ext.clone(),
+        });
         if size > entry.size {
             entry.size = size;
         }
@@ -509,7 +601,13 @@ pub async fn list_formats(
     referer: Option<&str>,
     cookie_file: Option<&Path>,
 ) -> Result<FormatList, String> {
-    let mut args: Vec<String> = vec!["-J".into(), "--no-playlist".into(), "--no-warnings".into(), "--skip-download".into(), "--no-colors".into()];
+    let mut args: Vec<String> = vec![
+        "-J".into(),
+        "--no-playlist".into(),
+        "--no-warnings".into(),
+        "--skip-download".into(),
+        "--no-colors".into(),
+    ];
     if let Some(ua) = user_agent.filter(|s| !s.is_empty()) {
         args.extend(["--user-agent".into(), ua.into()]);
     }
@@ -525,7 +623,12 @@ pub async fn list_formats(
     args.push("--".into());
     args.push(url.to_string());
     let mut cmd = Command::new(ytdlp);
-    cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).env("PYTHONIOENCODING", "utf-8");
+    cmd.args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .env("PYTHONIOENCODING", "utf-8");
     crate::platform::isolate_command(&mut cmd);
     let child = cmd.spawn().map_err(|e| format!("yt-dlp başlatılamadı: {e}"))?;
     // Zaman aşımında future düşünce iş de kapanır; yt-dlp'nin alt süreçleri arkada kalmaz.
@@ -536,7 +639,13 @@ pub async fn list_formats(
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        return Err(err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or("yt-dlp hata verdi").trim().to_string());
+        return Err(err
+            .lines()
+            .rev()
+            .find(|l| l.contains("ERROR"))
+            .unwrap_or("yt-dlp hata verdi")
+            .trim()
+            .to_string());
     }
     let info: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
     Ok(parse_formats(&info))
@@ -549,7 +658,9 @@ mod tests {
     #[test]
     fn transient_error_classification() {
         let t = is_transient_error;
-        assert!(t("ERROR: Unable to download webpage: <urlopen error [Errno -3] Temporary failure in name resolution>"));
+        assert!(t(
+            "ERROR: Unable to download webpage: <urlopen error [Errno -3] Temporary failure in name resolution>"
+        ));
         assert!(t("ERROR: unable to download video data: HTTP Error 503: Service Unavailable"));
         assert!(t("ERROR: [download] Got error: The read operation timed out"));
         assert!(!t("ERROR: Unsupported URL: https://www.netflix.com/watch/1"));
@@ -560,7 +671,8 @@ mod tests {
 
     #[test]
     fn parses_format_list() {
-        let info: serde_json::Value = serde_json::from_str(r#"{
+        let info: serde_json::Value = serde_json::from_str(
+            r#"{
           "title": "Örnek", "duration": 83.5,
           "formats": [
             {"format_id":"140","vcodec":"none","acodec":"mp4a","ext":"m4a","filesize":1000000},
@@ -569,7 +681,9 @@ mod tests {
             {"format_id":"136","vcodec":"avc1","acodec":"none","height":720,"ext":"webm","filesize_approx":20000000.0},
             {"format_id":"18","vcodec":"avc1","acodec":"mp4a","height":360,"ext":"mp4","filesize":5000000},
             {"format_id":"sb0","vcodec":"none","acodec":"none","ext":"mhtml"}
-          ]}"#).unwrap();
+          ]}"#,
+        )
+        .unwrap();
         let l = parse_formats(&info);
         assert_eq!(l.title, "Örnek");
         assert_eq!(l.options.iter().map(|o| o.height).collect::<Vec<_>>(), vec![1080, 720, 360]);
@@ -621,15 +735,37 @@ mod tests {
         assert_eq!(stage_for("[Merger] Merging formats into x").as_deref(), Some("merging"));
         assert_eq!(stage_for("NEHIRTITLE|Güzel Video").as_deref(), Some("title:Güzel Video"));
         assert_eq!(stage_for("NEHIRTITLE|NA"), None);
-        assert_eq!(stage_for("NEHIRFMT|1920x1080|mp4|avc1.640028|mp4a|123").as_deref(), Some("format:1920x1080 · MP4 · avc1"));
+        assert_eq!(
+            stage_for("NEHIRFMT|1920x1080|mp4|avc1.640028|mp4a|123").as_deref(),
+            Some("format:1920x1080 · MP4 · avc1")
+        );
     }
 
     #[test]
     fn cookie_file_format() {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("c.txt");
-        write_cookie_file(&f, &[CookieEntry { name: "a".into(), value: "b".into(), domain: ".x.com".into(), path: "/".into(), secure: true, expiration_date: 1700000000.5 }]).unwrap();
+        write_cookie_file(
+            &f,
+            &[CookieEntry {
+                name: "a".into(),
+                value: "b".into(),
+                domain: ".x.com".into(),
+                path: "/".into(),
+                secure: true,
+                expiration_date: 1700000000.5,
+            }],
+        )
+        .unwrap();
         let s = std::fs::read_to_string(f).unwrap();
         assert!(s.contains(".x.com\tTRUE\t/\tTRUE\t1700000000\ta\tb"));
     }
+}
+
+#[test]
+fn tool_digest_must_match_name_and_bytes() {
+    let manifest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  tool";
+    assert!(digest_ok(b"abc", manifest, "tool"));
+    assert!(!digest_ok(b"ab", manifest, "tool"));
+    assert!(!digest_ok(b"abc", manifest, "other"));
 }

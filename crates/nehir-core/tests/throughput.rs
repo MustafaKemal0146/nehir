@@ -24,11 +24,30 @@ async fn serve(headers: HeaderMap) -> Response {
         .unwrap_or((0, SIZE - 1));
     let chunk = axum::body::Bytes::from(vec![0xABu8; 256 * 1024]);
     let mut left = b - a + 1;
+    static NEXT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let profile = std::env::var("PROFILE").unwrap_or_default();
+    let capped = profile == "shared";
+    let per_connection = profile == "channel";
     let st = futures_util::stream::unfold((), move |_| {
         let chunk = chunk.clone();
         let n = left.min(chunk.len() as u64);
         left -= n;
-        async move { (n > 0).then(|| (Ok::<_, std::io::Error>(chunk.slice(..n as usize)), ())) }
+        async move {
+            if capped {
+                let slot = {
+                    let mut prev = NEXT.lock().unwrap();
+                    let now = Instant::now();
+                    let start = prev.unwrap_or(now).max(now);
+                    *prev = Some(start + std::time::Duration::from_secs_f64(n as f64 / 100_000_000.0));
+                    start
+                };
+                tokio::time::sleep_until(slot.into()).await;
+            }
+            if per_connection {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            (n > 0).then(|| (Ok::<_, std::io::Error>(chunk.slice(..n as usize)), ()))
+        }
     });
     Response::builder()
         .status(206)
@@ -47,15 +66,22 @@ async fn loopback_throughput_by_connection_count() {
     tokio::spawn(async move { axum::serve(l, Router::new().route("/f", get(serve))).await.unwrap() });
     let url = format!("http://{addr}/f");
     let client = build_client().unwrap();
-    for conns in std::env::var("CONNS").unwrap_or("1,4,8,16,32".into()).split(',').map(|s| s.parse::<u32>().unwrap()) {
+    for conns in std::env::var("CONNS")
+        .unwrap_or("1,4,8,16,32".into())
+        .split(',')
+        .map(|s| s.parse::<u32>().unwrap())
+    {
         let dir = tempfile::tempdir().unwrap();
         let t = Instant::now();
-        let out = engine::run(
+        let automatic = conns == 0;
+        let conns = if automatic { 8 } else { conns };
+        let (_, identity, first) = engine::begin(&client, &url, &[]).await.unwrap();
+        let out = engine::transfer(
             Config {
                 url: url.clone(),
                 headers: vec![],
                 part_path: dir.path().join("b.part"),
-                max_connections: conns,
+                max_connections: if automatic { 32 } else { conns },
                 min_segment_size: 512 * 1024,
                 segments: engine::plan_segments(SIZE, conns, 512 * 1024),
                 total: Some(SIZE),
@@ -68,11 +94,23 @@ async fn loopback_throughput_by_connection_count() {
             client.clone(),
             CancellationToken::new(),
             |_| {},
+            engine::Session {
+                first: Some(first),
+                identity,
+                auto: if automatic { Some(std::sync::Arc::new(|| true)) } else { None },
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
         assert_eq!(out, Outcome::Completed);
         let secs = t.elapsed().as_secs_f64();
-        println!("{conns:>2} bağlantı: {:>7.0} MB/sn  ({:.2} sn, {} MB)", SIZE as f64 / 1e6 / secs, secs, SIZE / 1_000_000);
+        let conns = if automatic { "auto".to_string() } else { conns.to_string() };
+        println!(
+            "{conns:>2} bağlantı: {:>7.0} MB/sn  ({:.2} sn, {} MB)",
+            SIZE as f64 / 1e6 / secs,
+            secs,
+            SIZE / 1_000_000
+        );
     }
 }

@@ -17,7 +17,7 @@ async fn main() {
         let d = std::path::PathBuf::from(d);
         paths = Paths { config_dir: d.join("config"), data_dir: d.join("data") };
     }
-    let manager = Manager::new(paths);
+    let manager = Manager::try_new(paths).unwrap_or_else(|e|{eprintln!("{e}");std::process::exit(1)});
     let mut s = manager.settings();
     if let Some(p) = arg("--port").and_then(|p| p.parse().ok()) {
         s.port = p;
@@ -50,6 +50,6 @@ async fn main() {
     });
 
     let _ = tokio::signal::ctrl_c().await;
-    manager.pause_all();
     stop.cancel();
+    if let Err(e)=manager.shutdown().await{eprintln!("{e}")}
 }

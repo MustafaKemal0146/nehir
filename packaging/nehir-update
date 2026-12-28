@@ -1,0 +1,55 @@
+#!/usr/bin/python3 -I
+"""Read a signed release from stdin. The privileged process never opens user paths."""
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+KEY = Path("/usr/share/nehir/release.pub")
+
+
+def verified(stream, folder, version, arch, key=KEY):
+    if not re.fullmatch(r"[0-9]{1,8}(\.[0-9]{1,8}){2}", version) or arch not in ("amd64", "arm64"):
+        raise ValueError("version")
+    sig, sums = folder / "sig", folder / "sums"
+    sig.write_bytes(stream.read(64))
+    length = int.from_bytes(stream.read(4), "big")
+    if not 0 < length <= 65536:
+        raise ValueError("manifest")
+    sums.write_bytes(stream.read(length))
+    subprocess.run(["/usr/bin/openssl", "pkeyutl", "-verify", "-pubin", "-inkey", key,
+                    "-rawin", "-in", sums, "-sigfile", sig], check=True, stdout=subprocess.DEVNULL)
+    package = folder / f"nehir_{version}_{arch}.deb"
+    digest = hashlib.sha256()
+    with package.open("xb") as output:
+        while chunk := stream.read(262144):
+            if output.tell() + len(chunk) > 128 * 1024**2:
+                raise ValueError("size")
+            digest.update(chunk)
+            output.write(chunk)
+    if f"{digest.hexdigest()}  {package.name}" not in sums.read_text().splitlines():
+        raise ValueError("SHA-256")
+    return package
+
+
+def main():
+    os.environ.clear()
+    os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", LC_ALL="C")
+    os.chdir("/")
+    version, = sys.argv[1:]
+    arch = subprocess.check_output(["/usr/bin/dpkg", "--print-architecture"], text=True).strip()
+    with tempfile.TemporaryDirectory(dir="/tmp") as work:
+        package = verified(sys.stdin.buffer, Path(work), version, arch)
+        current = subprocess.check_output(["/usr/bin/dpkg-query", "-W", "-f=${Version}", "nehir"], text=True)
+        subprocess.run(["/usr/bin/dpkg", "--compare-versions", version, "gt", current], check=True)
+        for field, value in (("Package", "nehir"), ("Version", version), ("Architecture", arch)):
+            if subprocess.check_output(["/usr/bin/dpkg-deb", "-f", package, field], text=True).strip() != value:
+                raise ValueError(field)
+        subprocess.run(["/usr/bin/dpkg", "--install", package], check=True)
+
+
+if __name__ == "__main__":
+    main()

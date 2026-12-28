@@ -1,6 +1,5 @@
 name: Sürüm
 
-# v* etiketi itilince Linux (.deb) ve Windows (NSIS kurulum) paketlerini derleyip GitHub sürümüne ekler.
 on:
   push:
     tags: ['v*']
@@ -10,27 +9,50 @@ permissions:
 
 jobs:
   linux:
-    name: Linux (.deb + eklenti)
+    name: Linux (.deb, .rpm, PKGBUILD, Flatpak, eklenti)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Sistem bağımlılıkları
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev build-essential pkg-config curl
+          sudo apt-get install -y rpm flatpak
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.gnome.Platform//50
       - name: Arayüz ve eklenti
         run: |
           (cd ui && npm ci && npm run build)
           node extension/build.mjs
+      - name: İsteğe bağlı Chrome imzası
+        env:
+          CHROME_KEY: ${{ secrets.NEHIR_CHROME_KEY }}
+          CHROME_BIN: google-chrome
+        run: |
+          if [ -n "$CHROME_KEY" ]; then
+            key=$(mktemp)
+            trap 'rm -f "$key"' EXIT
+            printf "%s\n" "$CHROME_KEY" > "$key"
+            unset CHROME_KEY
+            packaging/pack-chrome.sh "$key"
+          fi
       - name: Derle ve paketle
         run: |
-          cargo build --release -p nehir-app -p nehir-host
-          packaging/build-deb.sh
+          docker run --rm -v "$(rustc --print sysroot):/rust:ro" -v "$PWD:/src" -w /src \
+            -e DEBIAN_FRONTEND=noninteractive -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            ubuntu:22.04 bash -euc '
+              apt-get update
+              apt-get install --no-install-recommends -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev build-essential pkg-config ca-certificates
+              export PATH=/rust/bin:$PATH
+              cargo build --locked --release -p nehir-app -p nehir-host
+              chown -R "$HOST_UID:$HOST_GID" target
+            '
+          test "$GITHUB_REF_NAME" = "v$(awk -F'"' '/^version =/{print $2;exit}' Cargo.toml)"
+          packaging/build-linux.sh
+          packaging/build-flatpak.sh
           VERSION="${GITHUB_REF_NAME#v}"
           (cd extension/dist/chrome && zip -r "$GITHUB_WORKSPACE/dist/nehir-chrome-$VERSION.zip" .)
           (cd extension/dist/firefox && zip -r "$GITHUB_WORKSPACE/dist/nehir-firefox-$VERSION.zip" .)
@@ -39,31 +61,14 @@ jobs:
           name: linux
           path: |
             dist/*.deb
+            dist/*.rpm
+            dist/*.flatpak
+            dist/PKGBUILD
             dist/*.zip
-
-  windows:
-    name: Windows (kurulum paketi)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
-      - name: Kurulum paketi
-        shell: pwsh
-        run: packaging/windows/build.ps1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: target/release/bundle/nsis/*.exe
 
   publish:
     name: Sürümü yayınla
-    needs: [linux, windows]
+    needs: [linux]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -74,9 +79,17 @@ jobs:
       - name: Özet dosyası ve sürüm
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGNING_KEY: ${{ secrets.NEHIR_RELEASE_KEY }}
         run: |
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::warning::İmza anahtarı tanımlı değil. Otomatik yayın atlandı."
+            exit 0
+          fi
           cd out
           sha256sum * > sha256sums.txt
+          printf "%s\n" "$SIGNING_KEY" | openssl pkeyutl -sign -inkey /dev/stdin -rawin -in sha256sums.txt -out sha256sums.txt.sig
+          unset SIGNING_KEY
+          openssl pkeyutl -verify -pubin -inkey ../packaging/release.pub -rawin -in sha256sums.txt -sigfile sha256sums.txt.sig
           cd ..
           VERSION="${GITHUB_REF_NAME#v}"
           awk -v h="## [$VERSION]" 'index($0,h)==1{f=1;next} /^## \[/{f=0} f' CHANGELOG.md > notes.md

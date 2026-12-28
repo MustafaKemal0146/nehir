@@ -15,6 +15,12 @@ pub struct Settings {
     pub max_concurrent: u32,
     /// Genel hız sınırı, KB/sn. 0 = sınırsız.
     pub speed_limit_kbps: u64,
+    pub speed_enabled: bool,
+    pub automatic_connections: bool,
+    pub auto_update: bool,
+    pub skipped_version: String,
+    pub last_check: u64,
+    pub timer: Option<Timer>,
     pub port: u16,
     /// Eklentinin yakalayacağı uzantılar. Boş liste = hepsi.
     pub capture_extensions: Vec<String>,
@@ -43,9 +49,15 @@ impl Default for Settings {
         Self {
             download_dir: crate::util::default_download_dir(),
             categorize: true,
-            max_connections: 8,
+            max_connections: 32,
             max_concurrent: 3,
             speed_limit_kbps: 0,
+            speed_enabled: true,
+            automatic_connections: true,
+            auto_update: true,
+            skipped_version: String::new(),
+            last_check: 0,
+            timer: None,
             port: DEFAULT_PORT,
             capture_extensions: default_capture_extensions(),
             language: "auto".into(),
@@ -76,12 +88,12 @@ pub fn default_capture_extensions() -> Vec<String> {
 }
 
 impl Settings {
-    pub fn load(path: &Path) -> Settings {
-        std::fs::read(path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Settings>(&b).ok())
-            .unwrap_or_default()
-            .sanitized()
+    pub fn limit(&self) -> u64 {
+        if self.speed_enabled {
+            self.speed_limit_kbps.saturating_mul(1024)
+        } else {
+            0
+        }
     }
 
     /// Arayüz dili: ayar "auto" ise bilgisayarın diline göre ("tr" ya da "en").
@@ -94,7 +106,7 @@ impl Settings {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        write_atomic(path, &serde_json::to_vec_pretty(self).unwrap_or_default(), 0o600)
+        write_atomic(path, &serde_json::to_vec_pretty(self)?, 0o600)
     }
 
     pub fn sanitized(mut self) -> Settings {
@@ -131,11 +143,46 @@ pub fn write_atomic(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> 
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, data)?;
-    crate::platform::set_unix_mode(&tmp, mode)?;
-    // Windows'ta `rename` hedef varsa üzerine yazar (MOVEFILE_REPLACE_EXISTING).
-    std::fs::rename(&tmp, path)
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = path.with_extension(uuid::Uuid::new_v4().to_string());
+    let mut f = std::fs::OpenOptions::new().create_new(true).write(true).mode(mode).open(&tmp)?;
+    let result = (|| {
+        f.write_all(data)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, path)?;
+        if let Some(parent) = path.parent() {
+            std::fs::File::open(parent)?.sync_all()?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result
+}
+
+pub fn read_state<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T, String> {
+    let data = match std::fs::read(path) {
+        Ok(data) => data,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => return Ok(T::default()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    serde_json::from_slice(&data).map_err(|e| {
+        let backup = path.with_extension(format!("{}.{}.bak", env!("CARGO_PKG_VERSION"), uuid::Uuid::new_v4()));
+        let result = write_atomic(&backup, &data, 0o600)
+            .map(|_| backup.display().to_string())
+            .unwrap_or_else(|err| err.to_string());
+        format!("{}: {e}\n{result}", path.display())
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Timer {
+    pub days: Vec<u8>,
+    pub start: String,
+    pub stop: String,
+    pub ids: Vec<uuid::Uuid>,
 }
 
 #[derive(Debug, Clone)]
@@ -146,11 +193,6 @@ pub struct Paths {
 
 impl Paths {
     pub fn default_dirs() -> Paths {
-        // Windows'ta `data_dir()` Roaming'dir ve kurumsal profillerde ağ üzerinden eşitlenir; yt-dlp/deno
-        // gibi yüzlerce MB'lık ikililer ve indirme listesi makineye özgüdür, bu yüzden LocalAppData kullanılır.
-        #[cfg(windows)]
-        let data = dirs::data_local_dir();
-        #[cfg(not(windows))]
         let data = dirs::data_dir();
         Paths {
             config_dir: dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("nehir"),
@@ -199,4 +241,33 @@ mod tests {
         again.capture_extensions.retain(|e| e != "m3u8");
         assert!(!again.sanitized().capture_extensions.contains(&"m3u8".to_string()));
     }
+}
+
+impl Timer {
+    pub fn action(&self, day: u8, time: &str) -> Option<bool> {
+        if !self.days.contains(&day) {
+            return None;
+        }
+        if self.stop == time {
+            Some(false)
+        } else if self.start == time {
+            Some(true)
+        } else {
+            None
+        }
+    }
+}
+
+#[test]
+fn schedule_respects_days_and_skips_missed_times() {
+    let t = Timer {
+        days: vec![1],
+        start: "06:00".into(),
+        stop: "09:30".into(),
+        ids: vec![],
+    };
+    assert_eq!(t.action(1, "06:00"), Some(true));
+    assert_eq!(t.action(1, "09:30"), Some(false));
+    assert_eq!(t.action(1, "06:01"), None);
+    assert_eq!(t.action(2, "06:00"), None);
 }

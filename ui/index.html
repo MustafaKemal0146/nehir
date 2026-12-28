@@ -1,6 +1,7 @@
 <!doctype html>
-<html lang="tr">
+<html lang="tr" style="visibility:hidden">
 <head>
+  <script src="/gecis.js"></script>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Nehir</title>
@@ -12,6 +13,8 @@
       <div class="brand" data-tauri-drag-region><img src="/src/logo.png" alt="" width="32" height="32"><span>Nehir</span></div>
       <nav id="nav"></nav>
       <div class="side-bottom">
+        <select id="quick-limit" data-i18n-title="settings.speed"></select>
+        <button class="nav-item" id="btn-scan"><span class="ico" data-icon="link"></span><span data-i18n="scan"></span></button>
         <button class="nav-item" id="btn-browser"><span class="ico" data-icon="plug"></span><span data-i18n="nav.browser"></span><i class="dot" id="browser-dot"></i></button>
         <button class="nav-item" id="btn-net"><span class="ico" data-icon="wifi"></span><span data-i18n="nav.network"></span><i class="dot" id="net-dot" hidden></i></button>
         <button class="nav-item" id="btn-settings"><span class="ico" data-icon="gear"></span><span data-i18n="nav.settings"></span></button>
@@ -51,6 +54,8 @@
     <form method="dialog" id="form-add">
       <h3 data-i18n="addDialog.title"></h3>
       <textarea id="add-urls" rows="5" spellcheck="false" data-i18n-ph="addDialog.placeholder"></textarea>
+      <div class="hint" data-i18n="pattern"></div>
+      <details id="batch"><summary></summary><div id="preview" class="hint"></div></details>
       <label class="check"><input type="checkbox" id="add-video"><span data-i18n="addDialog.video"></span></label>
       <div class="field" id="add-quality-field" hidden>
         <label for="add-quality" data-i18n="addDialog.quality"></label>
@@ -83,6 +88,6 @@
     </div>
   </dialog>
   <div id="toasts"></div>
-  <script type="module" src="/src/main.js"></script>
+  <script type="module" src="/src/boot.js"></script>
 </body>
 </html>

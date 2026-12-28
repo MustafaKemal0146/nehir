@@ -1,5 +1,5 @@
 // Nehir — masaüstü kabuğu (Tauri). Arayüz ui/ klasöründe; indirme mantığı nehir-core'da.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod update;
 
 use nehir_core::manager::{Event, Manager as Downloads};
 use nehir_core::model::{Kind, NewDownload};
@@ -7,7 +7,6 @@ use nehir_core::settings::{Paths, Settings};
 use nehir_core::{bridge, native, nettune, video};
 use serde_json::json;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,6 +17,10 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+fn in_flatpak() -> bool {
+    std::path::Path::new("/.flatpak-info").exists()
+}
 
 struct AppState {
     downloads: Downloads,
@@ -117,12 +120,16 @@ fn verify_checksum(state: State<AppState>, id: String, expected: Option<String>)
 #[tauri::command]
 fn get_after_all(state: State<AppState>) -> String {
     let a = state.after.lock().unwrap();
-    if a.action.is_empty() { "none".into() } else { a.action.clone() }
+    if a.action.is_empty() {
+        "none".into()
+    } else {
+        a.action.clone()
+    }
 }
 
 #[tauri::command]
 fn set_after_all(app: AppHandle, state: State<AppState>, action: String) -> Res<String> {
-    if !AFTER_ACTIONS.contains(&action.as_str()) {
+    if !AFTER_ACTIONS.contains(&action.as_str()) || (in_flatpak() && matches!(action.as_str(), "shutdown" | "sleep")) {
         return Err("geçersiz işlem".into());
     }
     {
@@ -150,63 +157,6 @@ fn answer_after_all(app: AppHandle, state: State<AppState>, now: bool) {
     }
 }
 
-/// Chromium tabanlı tarayıcıda eklentiler sayfasını açar (ilk kurulum sihirbazı için).
-#[cfg(unix)]
-#[tauri::command]
-fn open_extensions_page() -> Res<String> {
-    const BROWSERS: &[(&str, &str)] = &[
-        ("google-chrome", "Google Chrome"),
-        ("google-chrome-stable", "Google Chrome"),
-        ("brave-browser", "Brave"),
-        ("microsoft-edge", "Microsoft Edge"),
-        ("chromium", "Chromium"),
-        ("chromium-browser", "Chromium"),
-        ("vivaldi", "Vivaldi"),
-    ];
-    for (bin, name) in BROWSERS {
-        let ok = Command::new(bin)
-            .arg("chrome://extensions/")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .is_ok();
-        if ok {
-            return Ok(name.to_string());
-        }
-    }
-    Err("no_browser".into())
-}
-
-/// Windows'ta tarayıcılar "App Paths" kaydıyla bulunur; `cmd /C start` bunu çözer ve tarayıcı
-/// kurulu değilse başarısız olur (çıkış kodu ≠ 0), böylece sıradakine geçilir.
-#[cfg(windows)]
-#[tauri::command]
-fn open_extensions_page() -> Res<String> {
-    use std::os::windows::process::CommandExt;
-    const BROWSERS: &[(&str, &str, &str)] = &[
-        ("chrome", "Google Chrome", "chrome://extensions/"),
-        ("msedge", "Microsoft Edge", "edge://extensions/"),
-        ("brave", "Brave", "brave://extensions/"),
-        ("vivaldi", "Vivaldi", "vivaldi://extensions/"),
-    ];
-    for (exe, name, url) in BROWSERS {
-        let ok = Command::new("cmd")
-            .args(["/C", "start", "", exe, url])
-            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if ok {
-            return Ok(name.to_string());
-        }
-    }
-    Err("no_browser".into())
-}
-
 #[tauri::command]
 fn open_extension_folder() -> Res<()> {
     open_path(&extension_dir().ok_or("eklenti klasörü bulunamadı")?)
@@ -224,7 +174,7 @@ fn set_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> S
     if new.port != old.port {
         start_bridge(&app);
     }
-    if new.autostart != old.autostart {
+    if !in_flatpak() && new.autostart != old.autostart {
         set_autostart(new.autostart);
     }
     new
@@ -235,13 +185,8 @@ fn extension_dir() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("NEHIR_EXTENSION_DIR") {
         c.push(p.into());
     }
-    #[cfg(unix)]
     c.push("/usr/share/nehir/extension/chrome".into());
     if let Ok(exe) = std::env::current_exe() {
-        // Windows kurulumu: nehir.exe'nin yanında extension\chrome.
-        if let Some(dir) = exe.parent() {
-            c.push(dir.join("extension").join("chrome"));
-        }
         // geliştirme: target/{debug,release}/nehir → ../../extension/dist/chrome
         for up in exe.ancestors().skip(1).take(4) {
             c.push(up.join("extension/dist/chrome"));
@@ -257,7 +202,6 @@ fn native_host_binary() -> Option<PathBuf> {
             c.push(dir.join(nehir_core::platform::exe_name("nehir-native-host")));
         }
     }
-    #[cfg(unix)]
     {
         c.push("/usr/lib/nehir/nehir-native-host".into());
         c.push("/usr/bin/nehir-native-host".into());
@@ -266,18 +210,14 @@ fn native_host_binary() -> Option<PathBuf> {
 }
 
 /// Native messaging kaydını yapar ve kaydedilen tarayıcıların adlarını döndürür.
-/// Linux: tarayıcıların manifest klasörlerine yazar. Windows: manifestleri veri klasörüne yazar,
-/// tarayıcıların kayıt defteri anahtarlarını bunlara yöneltir.
 fn register_native_hosts() -> Res<Vec<String>> {
+    if in_flatpak() { return Ok(Vec::new()); }
     let host = native_host_binary().ok_or("nehir-native-host bulunamadı")?;
     let ids = [native::CHROME_EXTENSION_ID.to_string()];
-    #[cfg(unix)]
     let done = {
         let home = dirs::home_dir().ok_or("ev dizini bulunamadı")?;
         native::register_for_user(&home, &host, &ids)
     };
-    #[cfg(windows)]
-    let done = native::register_for_user(&Paths::default_dirs().data_dir.join("native-messaging"), &host, &ids);
     Ok(done.into_iter().map(|r| r.browser.to_string()).collect())
 }
 
@@ -290,7 +230,7 @@ fn get_status(state: State<AppState>) -> serde_json::Value {
         "port": s.port,
         "language": s.resolved_language(),
         "listening": state.listening.load(Ordering::SeqCst),
-        "net_supported": cfg!(unix),
+        "net_supported": !in_flatpak(),
         "extension_path": extension_dir().map(|p| p.to_string_lossy().into_owned()),
         "extensions_seen": state.downloads.extensions_seen(),
     })
@@ -306,12 +246,15 @@ fn open_file(state: State<AppState>, id: String) -> Res<()> {
     open_path(&d.final_path())
 }
 
-/// Klasörü açar; dosya varsa Windows'ta Gezgin onu seçili gösterir.
 #[tauri::command]
 fn open_folder(state: State<AppState>, id: String) -> Res<()> {
     let d = state.downloads.get(parse_id(&id)?).ok_or("kayıt bulunamadı")?;
     let file = d.final_path();
-    if file.exists() { nehir_core::platform::reveal_path(&file) } else { open_path(&d.dir) }
+    if file.exists() {
+        nehir_core::platform::reveal_path(&file)
+    } else {
+        open_path(&d.dir)
+    }
 }
 
 #[tauri::command]
@@ -358,13 +301,17 @@ fn net_parts(tcp: bool, wifi: bool) -> Vec<&'static str> {
 #[tauri::command]
 async fn net_apply(tcp: bool, wifi: bool) -> Res<()> {
     let parts = net_parts(tcp, wifi);
-    tauri::async_runtime::spawn_blocking(move || nettune::run_helper("apply", &parts)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || nettune::run_helper("apply", &parts))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 async fn net_revert(tcp: bool, wifi: bool) -> Res<()> {
     let parts = net_parts(tcp, wifi);
-    tauri::async_runtime::spawn_blocking(move || nettune::run_helper("revert", &parts)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || nettune::run_helper("revert", &parts))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -430,28 +377,19 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-/// Windows: oturum açılınca başlatma, `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` girdisiyle.
-#[cfg(windows)]
-fn set_autostart(on: bool) {
-    let Ok(exe) = std::env::current_exe() else { return };
-    if let Err(e) = nehir_core::platform::set_run_at_login("Nehir", &exe, on) {
-        tracing::warn!("otomatik başlatma ayarlanamadı: {e}");
-    }
-}
-
-#[cfg(unix)]
 fn autostart_file() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("autostart/nehir.desktop"))
 }
 
-#[cfg(unix)]
 fn set_autostart(on: bool) {
     let Some(file) = autostart_file() else { return };
     if !on {
         let _ = std::fs::remove_file(file);
         return;
     }
-    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "nehir".into());
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "nehir".into());
     let entry = format!(
         "[Desktop Entry]\nType=Application\nName=Nehir\nExec=\"{exe}\" --background\nIcon=nehir\nX-GNOME-Autostart-enabled=true\nTerminal=false\n"
     );
@@ -467,7 +405,15 @@ fn looks_capturable(url: &str, settings: &Settings) -> bool {
         return false;
     }
     let host = u.host_str().unwrap_or("").to_lowercase();
-    const VIDEO: &[&str] = &["youtube.com", "youtu.be", "vimeo.com", "dailymotion.com", "twitch.tv", "tiktok.com", "bilibili.com"];
+    const VIDEO: &[&str] = &[
+        "youtube.com",
+        "youtu.be",
+        "vimeo.com",
+        "dailymotion.com",
+        "twitch.tv",
+        "tiktok.com",
+        "bilibili.com",
+    ];
     if VIDEO.iter().any(|v| host == *v || host.ends_with(&format!(".{v}"))) {
         return true;
     }
@@ -505,7 +451,12 @@ fn spawn_event_forwarder(app: AppHandle) {
             match rx.recv().await {
                 Ok(Event::Updated(d)) => {
                     // Yalnızca durum değişimlerinde (ilerleme bildirimlerinde değil) "bitince" denetimi.
-                    let check = !matches!(d.state, nehir_core::model::State::Downloading | nehir_core::model::State::Probing | nehir_core::model::State::Processing);
+                    let check = !matches!(
+                        d.state,
+                        nehir_core::model::State::Downloading
+                            | nehir_core::model::State::Probing
+                            | nehir_core::model::State::Processing
+                    );
                     let _ = app.emit("download-updated", d);
                     if check {
                         check_after_all(&app);
@@ -542,20 +493,6 @@ fn spawn_event_forwarder(app: AppHandle) {
 
 // ---------- Bildirimler ----------
 
-/// Windows bildirimlerinin uygulama kimliği (AUMID). Kayıt defterine adıyla yazılır; bildirimde "Nehir" görünür.
-#[cfg(windows)]
-const WIN_APP_ID: &str = "org.nehir.app";
-
-#[cfg(windows)]
-fn register_windows_app_id() {
-    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    if let Ok((key, _)) = hkcu.create_subkey(format!(r"Software\Classes\AppUserModelId\{WIN_APP_ID}")) {
-        let _ = key.set_value("DisplayName", &"Nehir");
-        let _ = key.set_value("IconBackgroundColor", &"FF1F6FEB");
-    }
-}
-
 /// Yanıtı (düğme tıklaması) beklenen bildirim sayısı. Her biri bir iş parçacığı tutar; sınırı aşınca düğmesiz gösterilir.
 static WAITING_NOTIFICATIONS: AtomicUsize = AtomicUsize::new(0);
 const MAX_WAITING_NOTIFICATIONS: usize = 8;
@@ -573,7 +510,11 @@ fn notify(app: &AppHandle, d: &nehir_core::model::Download, completed: bool, tr:
     if d.checksum_ok == Some(true) {
         body.push_str(if tr { "\n✓ Dosya doğrulandı" } else { "\n✓ File verified" });
     } else if d.checksum_ok == Some(false) {
-        body.push_str(if tr { "\n⚠ Doğrulama başarısız: dosya bozuk olabilir" } else { "\n⚠ Verification failed: the file may be corrupt" });
+        body.push_str(if tr {
+            "\n⚠ Doğrulama başarısız: dosya bozuk olabilir"
+        } else {
+            "\n⚠ Verification failed: the file may be corrupt"
+        });
     }
     let mut n = notify_rust::Notification::new();
     n.appname("Nehir").summary(title).body(&body).icon("nehir");
@@ -587,43 +528,6 @@ fn notify(app: &AppHandle, d: &nehir_core::model::Download, completed: bool, tr:
             n.action("retry", if tr { "Tekrar dene" } else { "Retry" });
         }
     }
-    #[cfg(windows)]
-    {
-        use tauri_winrt_notification::Toast;
-        let _ = n;
-        let mut toast = Toast::new(WIN_APP_ID).title(title).text1(&body);
-        if with_actions {
-            if completed {
-                toast = toast.add_button(if tr { "Aç" } else { "Open" }, "open").add_button(if tr { "Klasörü göster" } else { "Show in folder" }, "folder");
-            } else {
-                toast = toast.add_button(if tr { "Tekrar dene" } else { "Retry" }, "retry");
-            }
-        }
-        let (app, id, path, dir) = (app.clone(), d.id, d.final_path(), d.dir.clone());
-        let res = toast
-            .on_activated(move |action| {
-                match action.as_deref() {
-                    Some("open") => {
-                        let _ = open_path(&path);
-                    }
-                    Some("folder") => {
-                        if path.exists() { let _ = nehir_core::platform::reveal_path(&path); } else { let _ = open_path(&dir); }
-                    }
-                    Some("retry") => app.state::<AppState>().downloads.resume(id),
-                    // Bildirimin kendisine tıklamak Nehir'i öne getirir.
-                    _ => {
-                        let a = app.clone();
-                        let _ = app.run_on_main_thread(move || show_main(&a));
-                    }
-                }
-                Ok(())
-            })
-            .show();
-        if let Err(e) = res {
-            tracing::warn!("bildirim gösterilemedi: {e}");
-        }
-    }
-    #[cfg(unix)]
     {
         let handle = match n.show() {
             Ok(h) => h,
@@ -671,7 +575,11 @@ fn check_after_all(app: &AppHandle) {
         }
         a.action.clone()
     };
-    let busy = state.downloads.list().iter().any(|d| matches!(d.state, S::Queued | S::Probing | S::Downloading | S::Processing | S::Waiting));
+    let busy = state
+        .downloads
+        .list()
+        .iter()
+        .any(|d| matches!(d.state, S::Queued | S::Probing | S::Downloading | S::Processing | S::Waiting));
     if busy {
         return;
     }
@@ -688,7 +596,11 @@ fn check_after_all(app: &AppHandle) {
         };
         let state = app.state::<AppState>();
         // Geri sayım sırasında yeni indirme eklendiyse şimdilik bekle (işlem kurulu kalır, sonra yeniden tetiklenir).
-        let busy = state.downloads.list().iter().any(|d| matches!(d.state, S::Queued | S::Probing | S::Downloading | S::Processing | S::Waiting));
+        let busy = state
+            .downloads
+            .list()
+            .iter()
+            .any(|d| matches!(d.state, S::Queued | S::Probing | S::Downloading | S::Processing | S::Waiting));
         {
             let mut a = state.after.lock().unwrap();
             a.countdown = None;
@@ -751,22 +663,56 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             }
             "pause" => app.state::<AppState>().downloads.pause_all(),
             "resume" => app.state::<AppState>().downloads.resume_all(),
-            "quit" => {
-                app.state::<AppState>().downloads.pause_all();
-                let handle = app.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(500));
-                    handle.exit(0);
-                });
-            }
+            "quit" => quit_safely(app.clone()),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
                 show_main(tray.app_handle());
             }
         })
         .build(app)?;
+    Ok(())
+}
+
+fn quit_safely(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let m = app.state::<AppState>().downloads.clone();
+        match m.shutdown().await {
+            Ok(()) => app.exit(0),
+            Err(e) => {
+                m.restart_queue();
+                app.dialog().message(e).show(|_| {});
+            }
+        }
+    });
+}
+
+fn cli(m: &Downloads, args: impl Iterator<Item = String>) {
+    for url in args.skip(1).filter(|v| v.starts_with("https://") || v.starts_with("http://")) {
+        if let Err(e) = m.add(NewDownload { url, ..Default::default() }) {
+            tracing::warn!("{e}")
+        }
+    }
+}
+
+#[tauri::command]
+fn renew(state: State<AppState>, id: String, url: Option<String>) -> Res<()> {
+    let id = parse_id(&id)?;
+    if let Some(url) = url {
+        state.downloads.renew(id, NewDownload { url, ..Default::default() })
+    } else {
+        state.downloads.arm_renewal(id)
+    }
+}
+#[tauri::command]
+fn set_limit(state: State<AppState>, id: String, kbps: u64) -> Res<()> {
+    state.downloads.set_limit(parse_id(&id)?, kbps);
     Ok(())
 }
 
@@ -777,15 +723,34 @@ fn main() {
     let background = std::env::args().any(|a| a == "--background");
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .manage(Scan::default())
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            show_main(app);
+            cli(&app.state::<AppState>().downloads, args.into_iter())
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(move |app| {
-            #[cfg(windows)]
-            register_windows_app_id();
-            let downloads = tauri::async_runtime::block_on(async { Downloads::new(Paths::default_dirs()) });
-            app.manage(AppState { downloads, bridge: Mutex::new(None), listening: Arc::new(AtomicBool::new(false)), after: Mutex::new(AfterAll::default()) });
+            let downloads = match tauri::async_runtime::block_on(async { Downloads::try_new(Paths::default_dirs()) }) {
+                Ok(m) => m,
+                Err(e) => {
+                    let msg = if nehir_core::util::system_language() == "tr" {
+                        "Kayıt okunamadı. Özgün dosya korunuyor."
+                    } else {
+                        "Could not load saved data. Original file preserved."
+                    };
+                    app.dialog().message(format!("{msg}\\n{e}")).blocking_show();
+                    return Err(e.into());
+                }
+            };
+            cli(&downloads, std::env::args());
+            app.manage(AppState {
+                downloads,
+                bridge: Mutex::new(None),
+                listening: Arc::new(AtomicBool::new(false)),
+                after: Mutex::new(AfterAll::default()),
+            });
             let handle = app.handle().clone();
 
             // Kurulu tarayıcılara native messaging kaydı (uygulama kapalıyken eklentinin onu başlatabilmesi için).
@@ -797,14 +762,16 @@ fn main() {
             start_bridge(&handle);
             spawn_event_forwarder(handle.clone());
             spawn_clipboard_watcher(handle.clone());
-            if let Err(e) = build_tray(&handle) {
-                tracing::warn!("sistem tepsisi kurulamadı: {e}");
+            if !in_flatpak() {
+                if let Err(e) = build_tray(&handle) {
+                    tracing::warn!("sistem tepsisi kurulamadı: {e}");
+                }
             }
             if let Some(w) = app.get_webview_window("main") {
                 if let Ok(icon) = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png")) {
                     let _ = w.set_icon(icon);
                 }
-                if !background {
+                if !background || in_flatpak() {
                     let _ = w.show();
                 }
             }
@@ -813,20 +780,110 @@ fn main() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.app_handle().state::<AppState>();
-                if state.downloads.settings().close_to_tray {
+                if !in_flatpak() && state.downloads.settings().close_to_tray {
                     api.prevent_close();
                     let _ = window.hide();
                 } else {
-                    state.downloads.pause_all();
+                    api.prevent_close();
+                    quit_safely(window.app_handle().clone());
                 }
             }
         })
         .invoke_handler(tauri::generate_handler![
-            list_downloads, add_downloads, pause, resume, cancel, remove, pause_all, resume_all, clear_finished,
-            get_settings, set_settings, get_status, open_file, open_folder, install_ytdlp, pick_folder,
-            register_native_host, copy_text, read_clipboard, net_inspect, net_apply, net_revert,
-            verify_checksum, get_after_all, set_after_all, answer_after_all, open_extensions_page, open_extension_folder,
+            scan_site,
+            stop_scan,
+            update::check_update,
+            update::install_update,
+            renew,
+            set_limit,
+            list_downloads,
+            add_downloads,
+            pause,
+            resume,
+            cancel,
+            remove,
+            pause_all,
+            resume_all,
+            clear_finished,
+            get_settings,
+            set_settings,
+            get_status,
+            open_file,
+            open_folder,
+            install_ytdlp,
+            pick_folder,
+            register_native_host,
+            copy_text,
+            read_clipboard,
+            net_inspect,
+            net_apply,
+            net_revert,
+            verify_checksum,
+            get_after_all,
+            set_after_all,
+            answer_after_all,
+            open_extension_folder,
         ])
         .run(tauri::generate_context!())
         .expect("Nehir başlatılamadı");
+}
+
+#[derive(Default)]
+struct Scan(Mutex<Option<CancellationToken>>);
+
+#[tauri::command]
+fn stop_scan(state: State<Scan>) {
+    if let Some(token) = state.0.lock().unwrap().as_ref() {
+        token.cancel()
+    }
+}
+
+#[tauri::command]
+async fn scan_site(state: State<'_, Scan>, url: String, depth: u8, types: String, local: bool) -> Res<Vec<String>> {
+    let token = CancellationToken::new();
+    {
+        let mut slot = state.0.lock().unwrap();
+        if slot.is_some() {
+            return Err("busy".into());
+        }
+        *slot = Some(token.clone());
+    }
+    let mut cmd = tokio::process::Command::new("/usr/bin/python3");
+    cmd.kill_on_drop(true).args([
+        "-I",
+        "-c",
+        include_str!("scan.py"),
+        &url,
+        &depth.to_string(),
+        &types,
+        &local.to_string(),
+    ]);
+    let result = tokio::select! {
+        _=token.cancelled()=>Err("cancelled".into()),
+        out=tokio::time::timeout(Duration::from_secs(90),cmd.output())=>{
+            match out{
+                Ok(Ok(out)) if out.status.success()=>serde_json::from_slice(&out.stdout).map_err(|e|e.to_string()),
+                _=>Err("scan_failed".into())
+            }
+        }
+    };
+    *state.0.lock().unwrap() = None;
+    result
+}
+
+#[tokio::test]
+async fn cli_accepts_http_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = Downloads::new(Paths {
+        config_dir: tmp.path().into(),
+        data_dir: tmp.path().into(),
+    });
+    cli(
+        &m,
+        ["nehir", "--background", "file:///bad", "https://127.0.0.1:1/test"]
+            .into_iter()
+            .map(String::from),
+    );
+    assert_eq!(m.list().len(), 1);
+    m.shutdown().await.unwrap();
 }

@@ -9,5 +9,5 @@ Exec=nehir %U
 Icon=nehir
 Terminal=false
 Categories=Network;FileTransfer;
-Keywords=download;manager;idm;yt-dlp;video;indir;
+Keywords=download;manager;yt-dlp;video;indir;
 StartupWMClass=nehir

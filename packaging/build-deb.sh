@@ -5,11 +5,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="${1:-$(grep -m1 '^version' "$ROOT/Cargo.toml" | sed 's/.*"\(.*\)"/\1/')}"
 ARCH="$(dpkg --print-architecture)"
-REL="$ROOT/target/release"
+REL="${REL:-$ROOT/target/release}"
 CHROME_ID="$(tr -d '[:space:]' < "$ROOT/extension/chrome-extension-id.txt")"
 FIREFOX_ID="nehir@nehir.app"
 OUT="$ROOT/dist"
-PKG="$OUT/pkg"
+PKG="$OUT/deb-stage"
 
 for f in "$REL/nehir" "$REL/nehir-native-host" "$ROOT/extension/dist/chrome/manifest.json"; do
   [ -e "$f" ] || { echo "eksik: $f (önce derleyin)" >&2; exit 1; }
@@ -19,15 +19,25 @@ rm -rf "$PKG"; mkdir -p "$OUT"
 install -Dm755 "$REL/nehir"              "$PKG/usr/bin/nehir"
 install -Dm755 "$REL/nehir-native-host"  "$PKG/usr/lib/nehir/nehir-native-host"
 install -Dm755 "$ROOT/packaging/nehir-nettune" "$PKG/usr/lib/nehir/nehir-nettune"
+install -Dm755 "$ROOT/packaging/nehir-update" "$PKG/usr/lib/nehir/nehir-update"
+install -Dm644 "$ROOT/packaging/release.pub" "$PKG/usr/share/nehir/release.pub"
 install -Dm644 "$ROOT/packaging/org.nehir.nettune.policy" "$PKG/usr/share/polkit-1/actions/org.nehir.nettune.policy"
 install -Dm644 "$ROOT/packaging/org.nehir.app.desktop" "$PKG/usr/share/applications/org.nehir.app.desktop"
 install -Dm644 "$ROOT/LICENSE" "$PKG/usr/share/doc/nehir/copyright"
+install -Dm644 "$ROOT/assets/nehir.svg" "$PKG/usr/share/icons/hicolor/scalable/apps/nehir.svg"
 for s in 16 32 48 96 128 256 512; do
   install -Dm644 "$ROOT/assets/nehir-$s.png" "$PKG/usr/share/icons/hicolor/${s}x${s}/apps/nehir.png"
 done
 mkdir -p "$PKG/usr/share/nehir/extension"
 cp -r "$ROOT/extension/dist/chrome"  "$PKG/usr/share/nehir/extension/chrome"
 cp -r "$ROOT/extension/dist/firefox" "$PKG/usr/share/nehir/extension/firefox"
+if [[ -f "$ROOT/extension/dist/chrome.crx" ]]; then
+  install -Dm644 "$ROOT/extension/dist/chrome.crx" "$PKG/usr/share/nehir/extension/nehir.crx"
+  for browser in google-chrome chromium; do
+    mkdir -p "$PKG/usr/share/$browser/extensions"
+    printf '{"external_crx":"/usr/share/nehir/extension/nehir.crx","external_version":"%s"}\n' "$VERSION" > "$PKG/usr/share/$browser/extensions/$CHROME_ID.json"
+  done
+fi
 
 # Sistem geneli native messaging manifestleri (kullanıcı dizinine ayrıca uygulama kendisi de yazar).
 HOST=/usr/lib/nehir/nehir-native-host
@@ -70,14 +80,14 @@ Priority: optional
 Architecture: $ARCH
 Installed-Size: $SIZE
 Maintainer: Nehir <nehir@users.noreply.github.com>
-Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libayatana-appindicator3-1 | libappindicator3-1, xdg-utils
+Depends: python3, openssl (>= 3), libwebkit2gtk-4.1-0, libgtk-3-0, libayatana-appindicator3-1 | libappindicator3-1, xdg-utils
 Recommends: ffmpeg, pkexec | policykit-1
 Suggests: yt-dlp
 Homepage: https://github.com/MustafaKemal0146/nehir
 Description: Nehir — fast multi-connection download manager
- IDM-style download manager for Linux. Captures downloads and videos from
+ Download manager for Linux. Captures downloads and videos from
  Chrome, Brave, Edge and Firefox through a browser extension, downloads files
- with up to 16 parallel connections (pause/resume supported) and fetches
+ with up to 32 parallel connections (pause/resume supported) and fetches
  videos from 1000+ sites via yt-dlp.
 CTL
 cat > "$PKG/DEBIAN/postinst" <<'POST'

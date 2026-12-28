@@ -5,8 +5,6 @@ import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// `fs.cpSync(..., { recursive: true })` kullanılmaz: Node 24'te Windows'ta yolda ASCII olmayan karakter
-// (ör. "Kişisel Projeler") varsa süreç çöküyor (0xC0000409). Küçük bir özyinelemeli kopyalama her yerde çalışır.
 function copyTree(from, to) {
   if (statSync(from).isDirectory()) {
     mkdirSync(to, { recursive: true });

@@ -73,10 +73,7 @@ pub enum Category {
 
 impl Category {
     pub fn from_file_name(name: &str) -> Category {
-        let ext = name
-            .rsplit_once('.')
-            .map(|(_, e)| e.to_ascii_lowercase())
-            .unwrap_or_default();
+        let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
         match ext.as_str() {
             "mp4" | "mkv" | "webm" | "avi" | "mov" | "flv" | "m4v" | "wmv" | "ts" | "mpg" | "mpeg" => Category::Video,
             "mp3" | "m4a" | "flac" | "wav" | "ogg" | "opus" | "aac" | "wma" => Category::Music,
@@ -168,6 +165,14 @@ pub struct Download {
     pub speed: f64,
     pub segments: Vec<Segment>,
     pub segment_count: u32,
+    #[serde(default)]
+    pub identity: crate::engine::Identity,
+    #[serde(default)]
+    pub limit_kbps: u64,
+    #[serde(default)]
+    pub check_overlap: bool,
+    #[serde(default)]
+    pub single_server: bool,
     pub supports_ranges: bool,
     pub error: Option<String>,
     /// Video indirmelerinde aşama metni ("Ses indiriliyor…" gibi).

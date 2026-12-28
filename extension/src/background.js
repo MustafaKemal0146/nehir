@@ -305,15 +305,10 @@ async function interceptDownload(item) {
   }
   if (!app || !matchesCaptureTypes(app.captureExtensions, filename, url)) return false;
 
-  try { await api.downloads.cancel(item.id); } catch {}
-  if (IS_FIREFOX) {
-    try {
-      const [d] = await api.downloads.search({ id: item.id });
-      if (d && d.state === 'complete' && d.exists !== false) await api.downloads.removeFile(item.id);
-    } catch {}
-  }
+  const accepted = await sendToApp({ url, filename, referer: item.referrer, kind: 'file' });
+  if (!accepted?.ok) return false;
+  try { await api.downloads.cancel(item.id); } catch { return false; }
   try { await api.downloads.erase({ id: item.id }); } catch {}
-  sendToApp({ url, filename, referer: item.referrer, kind: 'file' });
   return true;
 }
 
@@ -329,7 +324,7 @@ if (api.downloads?.onDeterminingFilename) {
     const paused = item.state === 'in_progress'
       ? Promise.resolve(api.downloads.pause(item.id)).then(() => true, () => false)
       : Promise.resolve(false);
-    interceptDownload(item).then(async (took) => {
+    interceptDownload(item).catch(() => false).then(async (took) => {
       if (!took && (await paused)) { try { await api.downloads.resume(item.id); } catch {} }
     });
   });

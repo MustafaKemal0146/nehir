@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <script src="/gecis.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nehir</title>
+  <link rel="icon" href="/src/logo.png">
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <div id="app">
+    <header id="top" data-tauri-drag-region>
+      <img src="/src/logo.png" alt="Nehir" width="30" height="30">
+      <form id="omni"><span data-icon="search"></span><input id="q" type="text" spellcheck="false" autocomplete="off" data-i18n-ph="om.ph"><button type="button" id="omni-opt" data-i18n="om.opt" hidden></button><button type="submit" id="omni-go" data-i18n="om.go" hidden></button></form>
+      <button class="round" id="btn-add" data-i18n-title="m.new"><span data-icon="plus" data-size="20"></span></button>
+      <div class="gap" data-tauri-drag-region></div>
+      <button class="round ghost" id="btn-browser" data-i18n-title="browser.title"><span data-icon="plug"></span><i class="lamp"></i></button>
+      <button class="round ghost" id="btn-settings" data-i18n-title="nav.settings"><span data-icon="gear"></span></button>
+      <button class="round ghost" id="btn-more" data-i18n-title="f.more"><span data-icon="more"></span></button>
+      <div id="winctl">
+        <button id="win-min" data-i18n-title="win.min"><svg width="12" height="12"><path d="M2 6h8"/></svg></button>
+        <button id="win-max" data-i18n-title="win.max"><svg width="12" height="12"><rect x="2" y="2" width="8" height="8" rx="2"/></svg></button>
+        <button id="win-close" data-i18n-title="win.close"><svg width="12" height="12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
+      </div>
+    </header>
+    <main>
+      <section id="hero">
+        <canvas id="wave"></canvas>
+        <div id="hero-text"><b id="h-speed"></b><span id="h-sub"></span></div>
+        <div id="hero-side">
+          <label class="chip"><span data-icon="gauge" data-size="16"></span><select id="quick-limit" data-i18n-title="settings.speed"></select><span data-icon="down" data-size="14"></span></label>
+          <button class="chip" id="btn-after"></button>
+        </div>
+      </section>
+      <div id="bar">
+        <div id="filters" role="tablist"></div>
+        <button class="pill" id="btn-type"></button>
+        <div class="gap"></div>
+        <button class="round ghost" id="btn-resume-all" data-i18n-title="resumeAll"><span data-icon="play"></span></button>
+        <button class="round ghost" id="btn-pause-all" data-i18n-title="pauseAll"><span data-icon="pause"></span></button>
+        <button class="round ghost" id="btn-clear" data-i18n-title="clearFinished"><span data-icon="broom"></span></button>
+        <button class="round ghost" id="btn-sort" data-i18n-title="f.sort"><span data-icon="sort"></span></button>
+      </div>
+      <div id="list" tabindex="0" role="listbox" aria-multiselectable="true"></div>
+      <div id="empty" hidden><h2 data-i18n="empty.title"></h2><p data-i18n="empty.text"></p><button class="btn main" id="empty-add" data-i18n="m.new"></button></div>
+      <div id="multi" hidden></div>
+    </main>
+    <aside id="side" hidden></aside>
+  </div>
+  <div id="toasts" aria-live="polite"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

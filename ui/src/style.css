@@ -29,7 +29,7 @@ button.danger:hover { border-color: var(--bad); color: var(--bad); }
 #app { display: grid; grid-template-columns: 232px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; }
 #sidebar { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 14px 10px; gap: 8px; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 12px; font-weight: 700; font-size: 18px; letter-spacing: .2px; }
-.brand img { border-radius: 9px; }
+.brand img { border-radius: 50%; }
 #nav { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; flex: 1; }
 .nav-sep { height: 1px; background: var(--line); margin: 8px 6px; }
 .nav-item { width: 100%; border: 0; background: transparent; padding: 8px 10px; border-radius: 9px; color: var(--muted); justify-content: flex-start; text-align: left; position: relative; }
@@ -226,3 +226,7 @@ button.mini { padding: 4px; width: 28px; height: 28px; justify-content: center; 
 .field.inline .badge { justify-self: start; }
 #topbar { position: relative; z-index: 30; }
 [hidden] { display: none !important; }
+.week { display:flex; flex-wrap:wrap; gap:12px; }
+.picker, .release-notes, #preview { max-height: 230px; overflow:auto; overflow-wrap:anywhere; white-space:pre-wrap; }
+.picker input { flex:none; }
+#quick-limit { width:100%; padding:6px; }

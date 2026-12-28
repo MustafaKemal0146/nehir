@@ -8,7 +8,7 @@
 //! * Parça durumu her ilerleme bildiriminde dışarı verilir; çağıran bunu diske yazarak devam etmeyi sağlar.
 //! * "Otomatik" protokolde HTTP/1.1 ile çok bağlantı açılır. Sunucu bağlantı sayısını sınırlarsa (429/503)
 //!   bağlantı kapatmak yerine önce HTTP/2'ye geçilir: parçalar tek bağlantıda ayrı akışlar olarak sürer.
-//! * Dosyanın yeri baştan ayrılır (Linux'ta `fallocate`, Windows'ta `SetEndOfFile`): parçalanma azalır, yer yetmezse indirme başında anlaşılır.
+//! * Dosyanın yeri baştan ayrılır (fallocate): parçalanma azalır, yer yetmezse indirme başında anlaşılır.
 
 use crate::model::Segment;
 use futures_util::StreamExt;
@@ -57,10 +57,15 @@ pub struct SpeedLimit {
 
 impl SpeedLimit {
     pub fn new(bytes_per_sec: u64) -> Arc<Self> {
-        Arc::new(Self { bytes_per_sec: AtomicU64::new(bytes_per_sec), next: Mutex::new(Instant::now()) })
+        Arc::new(Self {
+            bytes_per_sec: AtomicU64::new(bytes_per_sec),
+            next: Mutex::new(Instant::now()),
+        })
     }
     pub fn set(&self, bytes_per_sec: u64) {
-        self.bytes_per_sec.store(bytes_per_sec, Ordering::Relaxed);
+        if self.bytes_per_sec.swap(bytes_per_sec, Ordering::Relaxed) != bytes_per_sec {
+            *self.next.lock().unwrap() = Instant::now();
+        }
     }
     async fn acquire(&self, n: usize) {
         let limit = self.bytes_per_sec.load(Ordering::Relaxed);
@@ -193,7 +198,7 @@ fn preallocate(f: &File, total: u64) -> Result<(), EngineError> {
 
 fn apply_headers(mut rb: reqwest::RequestBuilder, headers: &[(String, String)]) -> reqwest::RequestBuilder {
     for (k, v) in headers {
-        if k.eq_ignore_ascii_case("range") || k.eq_ignore_ascii_case("accept-encoding") {
+        if k.eq_ignore_ascii_case("if-range") || k.eq_ignore_ascii_case("range") || k.eq_ignore_ascii_case("accept-encoding") {
             continue;
         }
         rb = rb.header(k.as_str(), v.as_str());
@@ -202,9 +207,91 @@ fn apply_headers(mut rb: reqwest::RequestBuilder, headers: &[(String, String)]) 
     rb.header(header::ACCEPT_ENCODING, "identity")
 }
 
+#[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Identity {
+    pub etag: Option<String>,
+    pub modified: Option<String>,
+}
+
+fn changed() -> EngineError {
+    EngineError::Msg("file_changed".into())
+}
+
+impl Identity {
+    fn read(r: &reqwest::Response) -> Self {
+        let get = |k| r.headers().get(k).and_then(|v| v.to_str().ok()).map(String::from);
+        Self {
+            etag: get(header::ETAG),
+            modified: get(header::LAST_MODIFIED),
+        }
+    }
+    fn strong(&self) -> Option<&str> {
+        self.etag
+            .as_deref()
+            .filter(|v| v.starts_with('"') && v.ends_with('"') && v.len() >= 2)
+    }
+    fn check(&self, r: &reqwest::Response) -> Result<(), EngineError> {
+        let other = Self::read(r);
+        if self.etag.is_some() && self.etag != other.etag || self.modified.is_some() && self.modified != other.modified {
+            return Err(changed());
+        }
+        Ok(())
+    }
+}
+
+fn check_range(r: &reqwest::Response, start: u64, end: u64, total: u64) -> Result<(), EngineError> {
+    let expected = format!("bytes {start}-{end}/{total}");
+    if end >= total
+        || end < start
+        || !r
+            .headers()
+            .get(header::CONTENT_RANGE)
+            .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(expected.as_bytes()))
+        || r.content_length().is_some_and(|n| n != end - start + 1)
+        || r.headers().get(header::CONTENT_ENCODING).is_some_and(|v| v != "identity")
+    {
+        return Err(changed());
+    }
+    Ok(())
+}
+
+async fn send(rb: reqwest::RequestBuilder, seconds: u64) -> Result<reqwest::Response, EngineError> {
+    tokio::time::timeout(Duration::from_secs(seconds), rb.send())
+        .await
+        .map_err(|_| EngineError::Interrupted("timeout".into()))?
+        .map_err(Into::into)
+}
+
+pub async fn begin(
+    client: &Client,
+    url: &str,
+    headers: &[(String, String)],
+) -> Result<(ProbeInfo, Identity, reqwest::Response), EngineError> {
+    let request = || apply_headers(client.get(url), headers);
+    let mut resp = send(request().header(header::RANGE, "bytes=0-"), 30).await?;
+    if matches!(resp.status().as_u16(), 400 | 403 | 416) {
+        resp = send(request(), 30).await?;
+    }
+    let mut info = describe(&resp)?;
+    match resp.status().as_u16() {
+        206 => {
+            let total = info.total.filter(|&n| n > 0 && n <= i64::MAX as u64).ok_or_else(changed)?;
+            check_range(&resp, 0, total - 1, total)?;
+        }
+        200 => info.ranges = false,
+        c => return Err(EngineError::Http(c)),
+    }
+    Ok((info, Identity::read(&resp), resp))
+}
+
 /// `bytes=0-0` ile boyutu ve Range desteğini öğrenir.
 pub async fn probe(client: &Client, url: &str, headers: &[(String, String)]) -> Result<ProbeInfo, EngineError> {
-    let resp = apply_headers(client.get(url), headers).header(header::RANGE, "bytes=0-0").send().await?;
+    let resp = send(apply_headers(client.get(url), headers).header(header::RANGE, "bytes=0-0"), 30).await?;
+    describe(&resp)
+}
+
+fn describe(resp: &reqwest::Response) -> Result<ProbeInfo, EngineError> {
     let status = resp.status();
     if !status.is_success() {
         return Err(EngineError::Http(status.as_u16()));
@@ -239,8 +326,13 @@ pub async fn probe(client: &Client, url: &str, headers: &[(String, String)]) -> 
             .unwrap_or(false);
         (total, accepts && total.is_some())
     };
-    drop(resp);
-    Ok(ProbeInfo { total, ranges, file_name, content_type: ctype })
+
+    Ok(ProbeInfo {
+        total,
+        ranges,
+        file_name,
+        content_type: ctype,
+    })
 }
 
 /// Toplam boyutu `count` parçaya böler (son parça artığı alır).
@@ -257,7 +349,23 @@ pub fn plan_segments(total: u64, max_connections: u32, min_segment_size: u64) ->
         .collect()
 }
 
+#[derive(Default)]
+pub struct Session {
+    pub first: Option<reqwest::Response>,
+    pub check_overlap: bool,
+    pub identity: Identity,
+    pub local: Option<Arc<SpeedLimit>>,
+    pub auto: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    pub reduced: Option<Arc<dyn Fn(usize) + Send + Sync>>,
+}
+
 struct Shared {
+    session: Session,
+    total: u64,
+    solo: CancellationToken,
+    accepted: AtomicBool,
+    reduced: AtomicBool,
+    target: AtomicUsize,
     client: Client,
     fallback: Option<Client>,
     /// Sunucu sınırladığı için HTTP/2 istemcisine geçildi mi?
@@ -270,7 +378,7 @@ struct Shared {
     max_attempts: u32,
     backoff_scale: f64,
     min_split: u64,
-    segs: Mutex<Vec<Segment>>,
+    segs: Arc<Mutex<Vec<Segment>>>,
     queue: Mutex<VecDeque<usize>>,
     alive: AtomicUsize,
     fatal: Mutex<Option<EngineError>>,
@@ -292,13 +400,28 @@ pub async fn run<F>(cfg: Config, client: Client, cancel: CancellationToken, on_p
 where
     F: Fn(Progress) + Send + Sync + 'static,
 {
+    transfer(cfg, client, cancel, on_progress, Session::default()).await
+}
+
+pub async fn transfer<F: Fn(Progress) + Send + Sync + 'static>(
+    cfg: Config,
+    client: Client,
+    cancel: CancellationToken,
+    on_progress: F,
+    mut session: Session,
+) -> Result<Outcome, EngineError> {
     if let Some(dir) = cfg.part_path.parent() {
         tokio::fs::create_dir_all(dir).await?;
     }
-    let file = if cfg.resume && cfg.part_path.exists() {
-        OpenOptions::new().write(true).open(&cfg.part_path)?
+    let file = if cfg.resume {
+        OpenOptions::new().read(true).write(true).open(&cfg.part_path)?
     } else {
-        let f = OpenOptions::new().write(true).create(true).truncate(true).open(&cfg.part_path)?;
+        let f = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&cfg.part_path)?;
         if let (Some(total), false) = (cfg.total, cfg.segments.is_empty()) {
             preallocate(&f, total)?;
         }
@@ -308,10 +431,64 @@ where
     let on_progress: Arc<dyn Fn(Progress) + Send + Sync> = Arc::new(on_progress);
 
     if cfg.segments.is_empty() {
-        return run_single(&cfg, client, file, cancel, on_progress).await;
+        return run_single(&cfg, client, file, cancel, on_progress, session).await;
     }
 
+    let total = cfg.total.ok_or_else(changed)?;
+    let mut plan = cfg.segments.clone();
+    plan.sort_by_key(|s| s.start);
+    let mut pos = 0;
+    for seg in &plan {
+        if seg.start != pos || seg.end >= total || seg.start > seg.end || seg.received > seg.len() {
+            return Err(changed());
+        }
+        pos = seg.end + 1;
+    }
+    if pos != total || file.metadata()?.len() != total {
+        return Err(changed());
+    }
+    if cfg.resume && (session.check_overlap || session.identity.strong().is_none()) {
+        for seg in plan.iter().filter(|s| s.received > 0) {
+            let start = seg.cursor() - seg.received.min(65536);
+            let end = seg.cursor() - 1;
+            let mut rb = apply_headers(client.get(&cfg.url), &cfg.headers).header(header::RANGE, format!("bytes={start}-{end}"));
+            if let Some(date) = session.identity.strong().or(session.identity.modified.as_deref()) {
+                rb = rb.header(header::IF_RANGE, date);
+            }
+            let mut response = tokio::select! {r=send(rb,30)=>r?,_=cancel.cancelled()=>return Ok(Outcome::Stopped)};
+            if !response.status().is_success() {
+                return Err(EngineError::Http(response.status().as_u16()));
+            }
+            if response.status() != 206 {
+                return Err(changed());
+            }
+            check_range(&response, start, end, total)?;
+            session.identity.check(&response)?;
+            let mut disk = vec![0; (end - start + 1) as usize];
+            std::os::unix::fs::FileExt::read_exact_at(&*file, &mut disk, start)?;
+            let mut rest = &disk[..];
+            while !rest.is_empty() {
+                let chunk = tokio::select! {
+                    r=tokio::time::timeout(STALL_TIMEOUT,response.chunk())=>r.map_err(|_|EngineError::Interrupted("timeout".into()))??.ok_or_else(changed)?,
+                    _=cancel.cancelled()=>return Ok(Outcome::Stopped),
+                };
+                rest = rest.strip_prefix(&chunk[..]).ok_or_else(changed)?;
+            }
+            if session.identity.etag.is_none() && session.identity.modified.is_none() {
+                session.identity = Identity::read(&response)
+            }
+        }
+    }
+    let mut first = session.first.take();
+    let max = cfg.max_connections.clamp(1, 32) as usize;
+    let initial = if session.auto.is_some() { max.min(8) } else { max };
     let shared = Arc::new(Shared {
+        total,
+        session,
+        solo: CancellationToken::new(),
+        accepted: AtomicBool::new(false),
+        target: AtomicUsize::new(initial),
+        reduced: AtomicBool::new(false),
         client: client.clone(),
         fallback: cfg.fallback_client.clone(),
         switched: AtomicBool::new(false),
@@ -323,8 +500,15 @@ where
         max_attempts: cfg.max_attempts.max(1),
         backoff_scale: cfg.backoff_scale,
         min_split: cfg.min_segment_size.max(64 * 1024),
-        queue: Mutex::new(cfg.segments.iter().enumerate().filter(|(_, s)| !s.is_done()).map(|(i, _)| i).collect()),
-        segs: Mutex::new(cfg.segments.clone()),
+        queue: Mutex::new(
+            cfg.segments
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| !s.is_done())
+                .map(|(i, _)| i)
+                .collect(),
+        ),
+        segs: Arc::new(Mutex::new(cfg.segments.clone())),
         alive: AtomicUsize::new(0),
         fatal: Mutex::new(None),
         no_ranges: Mutex::new(false),
@@ -332,12 +516,16 @@ where
     });
 
     let pending = shared.queue.lock().unwrap().len();
-    let workers = (cfg.max_connections.max(1) as usize).min(pending.max(1));
+    let workers = initial.min(pending.max(1));
     shared.alive.store(workers, Ordering::SeqCst);
 
     let mut handles = Vec::new();
-    for _ in 0..workers {
-        handles.push(tokio::spawn(worker(shared.clone())));
+    if let Some(resp) = first.take() {
+        let idx = shared.queue.lock().unwrap().pop_front().ok_or_else(changed)?;
+        handles.push(tokio::spawn(worker(shared.clone(), Some((idx, resp)))));
+    }
+    for _ in handles.len()..workers {
+        handles.push(tokio::spawn(worker(shared.clone(), None)));
     }
 
     // İlerleme bildirici
@@ -358,8 +546,58 @@ where
         (h, done)
     };
 
+    if let Some(allowed) = &shared.session.auto {
+        let mut previous = None;
+        let mut misses = 0;
+        let mut keep = workers;
+        let wait = |ms| tokio::time::sleep(Duration::from_millis(ms));
+        if workers >= 8 && max > workers && allowed() && total >= 16 * 1024 * 1024 {
+            tokio::select! {_=wait(1200)=>{},_=shared.abort.cancelled()=>{}}
+            while !shared.abort.is_cancelled()
+                && !shared.reduced.load(Ordering::SeqCst)
+                && shared.alive.load(Ordering::SeqCst) >= workers
+            {
+                let start = snapshot(&shared).received;
+                tokio::select! {_=wait(1200)=>{},_=shared.abort.cancelled()=>break}
+                let now = snapshot(&shared).received;
+                let gain = now.saturating_sub(start);
+                let count = shared.alive.load(Ordering::SeqCst);
+                if gain == 0
+                    || total - now < gain.saturating_mul(3)
+                    || !allowed()
+                    || count < workers
+                    || shared.reduced.load(Ordering::SeqCst)
+                {
+                    break;
+                }
+                if previous.is_some_and(|old: u64| gain as f64 <= old as f64 * 1.1) {
+                    misses += 1;
+                    if misses == 2 {
+                        break;
+                    }
+                    continue;
+                }
+                misses = 0;
+                previous = Some(gain);
+                keep = count;
+                if count >= max {
+                    break;
+                }
+                let target = (count * 2).min(max);
+                shared.target.store(target, Ordering::SeqCst);
+                for _ in count..target {
+                    shared.alive.fetch_add(1, Ordering::SeqCst);
+                    handles.push(tokio::spawn(worker(shared.clone(), None)));
+                }
+                tokio::select! {_=wait(600)=>{},_=shared.abort.cancelled()=>break}
+            }
+            shared.target.store(keep, Ordering::SeqCst);
+        }
+    }
     for h in handles {
-        let _ = h.await;
+        if let Err(e) = h.await {
+            set_fatal(&shared, EngineError::Msg(e.to_string()))
+        }
     }
     ticker.1.cancel();
     let _ = ticker.0.await;
@@ -367,18 +605,31 @@ where
     let final_snapshot = snapshot(&shared);
     on_progress(final_snapshot.clone());
 
-    if *shared.no_ranges.lock().unwrap() {
-        // Sunucu Range'i yok sayıyor: baştan tek akışla indir.
-        drop(file);
-        let file = Arc::new(OpenOptions::new().write(true).create(true).truncate(true).open(&cfg.part_path)?);
-        return run_single(&cfg, client, file, cancel, on_progress).await;
-    }
     if let Some(e) = shared.fatal.lock().unwrap().take() {
         return Err(e);
     }
+    if *shared.no_ranges.lock().unwrap() {
+        if cfg.resume || final_snapshot.received > 0 {
+            return Err(changed());
+        }
+        let session = Session::default();
+        // Sunucu Range'i yok sayıyor: baştan tek akışla indir.
+        drop(file);
+        let file = Arc::new(
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&cfg.part_path)?,
+        );
+        return run_single(&cfg, client, file, cancel, on_progress, session).await;
+    }
     if final_snapshot.segments.iter().all(|s| s.is_done()) {
         let f = file.clone();
-        tokio::task::spawn_blocking(move || f.sync_data()).await.ok();
+        tokio::task::spawn_blocking(move || f.sync_data())
+            .await
+            .map_err(|e| EngineError::Msg(e.to_string()))??;
         return Ok(Outcome::Completed);
     }
     if cancel.is_cancelled() {
@@ -390,17 +641,54 @@ where
 fn snapshot(shared: &Shared) -> Progress {
     let segments = shared.segs.lock().unwrap().clone();
     let received = segments.iter().map(|s| s.received.min(s.len())).sum();
-    Progress { received, segments, protocol: shared.protocol.load(Ordering::Relaxed) }
+    Progress {
+        received,
+        segments,
+        protocol: shared.protocol.load(Ordering::Relaxed),
+    }
 }
 
-async fn worker(shared: Arc<Shared>) {
+fn retire(shared: &Shared, limit: usize) -> bool {
+    let mut n = shared.alive.load(Ordering::SeqCst);
+    while n > limit {
+        match shared.alive.compare_exchange_weak(n, n - 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return true,
+            Err(now) => n = now,
+        }
+    }
+    false
+}
+
+async fn worker(shared: Arc<Shared>, mut first: Option<(usize, reqwest::Response)>) {
     let mut attempts: u32 = 0;
     loop {
         if shared.abort.is_cancelled() {
             break;
         }
-        let Some(idx) = next_task(&shared) else { break };
-        match run_segment(&shared, idx).await {
+        if retire(&shared, shared.target.load(Ordering::SeqCst)) {
+            return;
+        }
+        let (idx, initial) = if let Some((i, r)) = first.take() {
+            (i, Some(r))
+        } else {
+            let Some(i) = next_task(&shared) else { break };
+            (i, None)
+        };
+        let result = run_segment(&shared, idx, initial).await;
+        if matches!(
+            &result,
+            Err(SegError::Retry(_) | SegError::Throttle(_, _) | SegError::NoRanges | SegError::Fatal(EngineError::Http(_)))
+        ) {
+            shared.queue.lock().unwrap().push_front(idx);
+            if !matches!(&result,Err(SegError::Throttle(429|503,false)) if shared.fallback.is_some()) && retire(&shared, 1) {
+                shared.reduced.store(true, Ordering::SeqCst);
+                if let Some(cb) = &shared.session.reduced {
+                    cb(shared.alive.load(Ordering::SeqCst))
+                }
+                return;
+            }
+        }
+        match result {
             Ok(()) => attempts = 0,
             Err(SegError::Stopped) => break,
             Err(SegError::NoRanges) => {
@@ -408,13 +696,16 @@ async fn worker(shared: Arc<Shared>) {
                 shared.abort.cancel();
                 break;
             }
+            Err(SegError::Fatal(EngineError::Http(403))) if shared.reduced.load(Ordering::SeqCst) && attempts < 3 => {
+                attempts += 1;
+                sleep_or_abort(&shared, Duration::from_millis(300 * attempts as u64)).await;
+            }
             Err(SegError::Fatal(e)) => {
                 set_fatal(&shared, e);
                 break;
             }
             Err(SegError::Throttle(status, via_fallback)) => {
                 attempts += 1;
-                shared.queue.lock().unwrap().push_front(idx);
                 if attempts > shared.max_attempts {
                     set_fatal(&shared, EngineError::Http(status));
                     break;
@@ -428,16 +719,14 @@ async fn worker(shared: Arc<Shared>) {
                     sleep_or_abort(&shared, Duration::from_secs_f64(0.3 * shared.backoff_scale)).await;
                     continue;
                 }
-                // Birden fazla işçi varsa biri emekli olur: bağlantı sayısı düşer.
-                if shared.alive.load(Ordering::SeqCst) > 1 {
-                    shared.alive.fetch_sub(1, Ordering::SeqCst);
-                    return;
-                }
-                sleep_or_abort(&shared, Duration::from_secs_f64((1.5 * attempts as f64).min(15.0) * shared.backoff_scale)).await;
+                sleep_or_abort(
+                    &shared,
+                    Duration::from_secs_f64((1.5 * attempts as f64).min(15.0) * shared.backoff_scale),
+                )
+                .await;
             }
             Err(SegError::Retry(e)) => {
                 attempts += 1;
-                shared.queue.lock().unwrap().push_front(idx);
                 if attempts > shared.max_attempts {
                     set_fatal(&shared, e);
                     break;
@@ -446,7 +735,10 @@ async fn worker(shared: Arc<Shared>) {
             }
         }
     }
-    shared.alive.fetch_sub(1, Ordering::SeqCst);
+    // Son işçi bitince ölçüm penceresinin kalanını bekleme.
+    if shared.alive.fetch_sub(1, Ordering::SeqCst) == 1 {
+        shared.abort.cancel();
+    }
 }
 
 fn set_fatal(shared: &Shared, e: EngineError) {
@@ -466,6 +758,14 @@ async fn sleep_or_abort(shared: &Shared, d: Duration) {
 
 /// Kuyruktan parça al; kuyruk boşsa en büyük kalanı ikiye bölüp yarısını devral.
 fn next_task(shared: &Shared) -> Option<usize> {
+    if shared.solo.is_cancelled() {
+        let mut q = shared.queue.lock().unwrap();
+        if q.contains(&0) {
+            q.clear();
+            return Some(0);
+        }
+        return None;
+    }
     if let Some(i) = shared.queue.lock().unwrap().pop_front() {
         return Some(i);
     }
@@ -482,30 +782,61 @@ fn next_task(shared: &Shared) -> Option<usize> {
     let v = segs[victim];
     let mid = v.cursor() + remaining / 2;
     segs[victim].end = mid - 1;
-    segs.push(Segment { start: mid, end: v.end, received: 0 });
+    segs.push(Segment {
+        start: mid,
+        end: v.end,
+        received: 0,
+    });
     Some(segs.len() - 1)
 }
 
-async fn run_segment(shared: &Shared, idx: usize) -> Result<(), SegError> {
+async fn run_segment(shared: &Shared, idx: usize, initial: Option<reqwest::Response>) -> Result<(), SegError> {
     let (cursor, end) = {
         let segs = shared.segs.lock().unwrap();
-        let s = segs[idx];
+        let Some(&s) = segs.get(idx) else { return Err(SegError::Stopped) };
         if s.is_done() {
             return Ok(());
         }
         (s.cursor(), s.end)
     };
     let via_fallback = shared.switched.load(Ordering::SeqCst) && shared.fallback.is_some();
-    let client = if via_fallback { shared.fallback.as_ref().unwrap() } else { &shared.client };
-    let rb = apply_headers(client.get(&shared.cfg_url), &shared.headers).header(header::RANGE, format!("bytes={cursor}-{end}"));
-    let resp = tokio::select! {
-        r = rb.send() => r.map_err(|e| SegError::Retry(e.into()))?,
-        _ = shared.abort.cancelled() => return Err(SegError::Stopped),
+    let client = if via_fallback {
+        shared.fallback.as_ref().unwrap()
+    } else {
+        &shared.client
+    };
+    let primary = initial.is_some();
+    let resp = if let Some(r) = initial {
+        r
+    } else {
+        let mut rb = apply_headers(client.get(&shared.cfg_url), &shared.headers).header(header::RANGE, format!("bytes={cursor}-{end}"));
+        if let Some(v) = shared.session.identity.strong().or(shared.session.identity.modified.as_deref()) {
+            rb = rb.header(header::IF_RANGE, v)
+        }
+        let timeout = if shared.alive.load(Ordering::SeqCst) > 1 { 10 } else { 30 };
+        tokio::select! {
+            r=send(rb,timeout)=>r.map_err(SegError::Retry)?,
+            _=shared.abort.cancelled()=>return Err(SegError::Stopped),
+            _=shared.solo.cancelled(), if idx!=0=>return Err(SegError::Stopped),
+        }
     };
     shared.protocol.store(protocol_code(resp.version()), Ordering::Relaxed);
     match resp.status().as_u16() {
-        206 => {}
+        206 => {
+            check_range(&resp, cursor, if primary { shared.total - 1 } else { end }, shared.total).map_err(SegError::Fatal)?;
+            shared.session.identity.check(&resp).map_err(SegError::Fatal)?;
+            if !primary {
+                let _guard = shared.segs.lock().unwrap();
+                if shared.solo.is_cancelled() && idx != 0 {
+                    return Err(SegError::Stopped);
+                }
+                shared.accepted.store(true, Ordering::SeqCst);
+            }
+        }
         200 => return Err(SegError::NoRanges),
+        403 | 410 | 416 if shared.alive.load(Ordering::SeqCst) > 1 => {
+            return Err(SegError::Fatal(EngineError::Http(resp.status().as_u16())))
+        }
         408 | 425 | 429 | 500 | 502 | 503 | 504 => return Err(SegError::Throttle(resp.status().as_u16(), via_fallback)),
         c => return Err(SegError::Fatal(EngineError::Http(c))),
     }
@@ -531,7 +862,26 @@ async fn run_segment(shared: &Shared, idx: usize) -> Result<(), SegError> {
                 return Err(SegError::Retry(e.into()));
             }
             Ok(Some(Ok(chunk))) => {
-                shared.limiter.acquire(chunk.len()).await;
+                tokio::select! {
+                    _=async {tokio::join!(shared.limiter.acquire(chunk.len()),async{if let Some(l)=&shared.session.local {l.acquire(chunk.len()).await;}});}=>{},
+                    _=shared.abort.cancelled()=>return Err(SegError::Stopped)
+                }
+                if !primary && shared.alive.load(Ordering::SeqCst) > shared.target.load(Ordering::SeqCst) {
+                    flush(shared, idx, &mut buf).await.map_err(SegError::Fatal)?;
+                    shared.queue.lock().unwrap().push_back(idx);
+                    return Ok(());
+                }
+                if primary && !shared.accepted.load(Ordering::SeqCst) {
+                    let mut segs = shared.segs.lock().unwrap();
+                    if segs.len() > 1
+                        && segs[0].remaining() <= (buf.len() + chunk.len()) as u64
+                        && !shared.accepted.load(Ordering::SeqCst)
+                    {
+                        shared.solo.cancel();
+                        segs.truncate(1);
+                        segs[0].end = shared.total - 1;
+                    }
+                }
                 buf.extend_from_slice(&chunk);
                 if buf.len() >= FLUSH_BYTES && flush(shared, idx, &mut buf).await.map_err(SegError::Fatal)? {
                     return Ok(()); // parça (bölünme sonrası kısalmış olabilir) tamamlandı
@@ -549,29 +899,21 @@ async fn run_segment(shared: &Shared, idx: usize) -> Result<(), SegError> {
 }
 
 /// Tamponu diske yazar. Parça tamamlandıysa `true` döner. Parça sonrasında bölünmüş olabilir,
-/// bu yüzden yazılacak miktar kilit altında sınırlanır ve `received` yazmadan önce artırılır
-/// (başka bir işçi aynı baytları devralmasın).
+/// bölme ve yazma aynı kilidi kullanır. İlerleme ancak yazma başarılı olunca görünür.
 async fn flush(shared: &Shared, idx: usize, buf: &mut Vec<u8>) -> Result<bool, EngineError> {
-    if buf.is_empty() {
-        return Ok(shared.segs.lock().unwrap()[idx].is_done());
-    }
-    let (n, offset, done) = {
-        let mut segs = shared.segs.lock().unwrap();
+    let segs = shared.segs.clone();
+    let file = shared.file.clone();
+    let data = std::mem::take(buf);
+    tokio::task::spawn_blocking(move || {
+        let mut segs = segs.lock().unwrap();
         let s = &mut segs[idx];
-        let n = (buf.len() as u64).min(s.remaining());
-        let offset = s.cursor();
+        let n = s.remaining().min(data.len() as u64);
+        crate::platform::write_all_at(&file, &data[..n as usize], s.cursor())?;
         s.received += n;
-        (n as usize, offset, s.is_done())
-    };
-    let mut data = std::mem::take(buf);
-    data.truncate(n);
-    if n > 0 {
-        let file = shared.file.clone();
-        tokio::task::spawn_blocking(move || crate::platform::write_all_at(&file, &data, offset))
-            .await
-            .map_err(|e| EngineError::Msg(e.to_string()))??;
-    }
-    Ok(done)
+        Ok(s.is_done())
+    })
+    .await
+    .map_err(|e| EngineError::Msg(e.to_string()))?
 }
 
 async fn run_single(
@@ -580,12 +922,17 @@ async fn run_single(
     file: Arc<File>,
     cancel: CancellationToken,
     on_progress: Arc<dyn Fn(Progress) + Send + Sync>,
+    session: Session,
 ) -> Result<Outcome, EngineError> {
-    let resp = tokio::select! {
-        r = apply_headers(client.get(&cfg.url), &cfg.headers).send() => r?,
-        _ = cancel.cancelled() => return Ok(Outcome::Stopped),
+    let resp = if let Some(r) = session.first {
+        r
+    } else {
+        tokio::select! {
+            r = send(apply_headers(client.get(&cfg.url), &cfg.headers),30) => r?,
+            _ = cancel.cancelled() => return Ok(Outcome::Stopped),
+        }
     };
-    if !resp.status().is_success() {
+    if resp.status() != 200 {
         return Err(EngineError::Http(resp.status().as_u16()));
     }
     let protocol = protocol_code(resp.version());
@@ -610,7 +957,11 @@ async fn run_single(
         }};
     }
     let report = |received: u64| {
-        on_progress(Progress { received, segments: Vec::new(), protocol });
+        on_progress(Progress {
+            received,
+            segments: Vec::new(),
+            protocol,
+        });
     };
 
     loop {
@@ -627,14 +978,17 @@ async fn run_single(
             Ok(None) => break,
             Ok(Some(Err(e))) => return Err(e.into()),
             Ok(Some(Ok(chunk))) => {
-                cfg.limiter.acquire(chunk.len()).await;
+                tokio::select! {
+                    _=async {tokio::join!(cfg.limiter.acquire(chunk.len()),async{if let Some(l)=&session.local{l.acquire(chunk.len()).await;}});}=>{},
+                    _=cancel.cancelled()=>{write_buf!();report(received);return Ok(Outcome::Stopped)}
+                }
                 buf.extend_from_slice(&chunk);
                 if buf.len() >= FLUSH_BYTES {
                     write_buf!();
                 }
                 if last.elapsed() >= Duration::from_millis(250) {
                     last = Instant::now();
-                    report(received + buf.len() as u64);
+                    report(received);
                 }
             }
         }
@@ -647,7 +1001,9 @@ async fn run_single(
         }
     }
     let f = file.clone();
-    tokio::task::spawn_blocking(move || f.sync_data()).await.ok();
+    tokio::task::spawn_blocking(move || f.sync_data())
+        .await
+        .map_err(|e| EngineError::Msg(e.to_string()))??;
     Ok(Outcome::Completed)
 }
 

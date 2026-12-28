@@ -6,7 +6,7 @@
 
 ### *Not drop by drop. Like a river.*
 
-**A fast, multi-connection download manager for Linux: an IDM-style experience.**
+**A fast, multi-connection download manager for Linux.**
 
 It captures downloads and videos from your browser, fetches them over up to 32 parallel connections, and grabs video and music from 1000+ sites including YouTube.
 
@@ -20,7 +20,7 @@ It captures downloads and videos from your browser, fetches them over up to 32 p
 
 <br>
 
-<img src="docs/screenshots/uygulama-en.png" alt="Nehir main window" width="860">
+<img src="docs/screenshots/tema-modern-en.png" alt="Nehir main window" width="860">
 
 </div>
 
@@ -28,7 +28,7 @@ It captures downloads and videos from your browser, fetches them over up to 32 p
 
 ## ✨ Why Nehir?
 
-Linux lacks a download manager that **steps into your browser and takes over downloads** like IDM does on Windows, and that is genuinely fast. The browser extension catches the download, the Nehir app fetches it over parallel connections, and all you do is press "download".
+The extension captures browser downloads and sends them to Nehir for parallel transfer.
 
 | | |
 |---|---|
@@ -51,34 +51,48 @@ Linux lacks a download manager that **steps into your browser and takes over dow
 | 🛜 **Network optimisation** | Inspects TCP/IP (BBR, buffers) and Wi-Fi driver settings; applies them with your approval and reverts in one click. [Details](#-network-optimisation) |
 | 🔒 **Secure bridge** | Only browser extensions can talk to the local bridge. [Details](#-security) |
 
-## 🖼️ Screenshots
+## Themes
+
+Choose **Settings → General → App theme**. Downloads continue while you switch themes.
 
 <table>
-  <tr>
-    <td width="50%" align="center"><img src="docs/screenshots/eklenti-video-en.png" alt="Button over the video" width="95%"><br><sub><b>Over the video:</b> pick a resolution with its size, one click to download. The × closes it until the page reloads.</sub></td>
-    <td width="50%" align="center"><img src="docs/screenshots/eklenti-popup-en.png" alt="Extension popup" width="62%"><br><sub><b>Extension popup:</b> media on the page, live progress, one-click video/MP3.</sub></td>
-  </tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/tema-modern-en.png" alt="Modern"><br><b>Modern</b><br>The default theme plots live speed as a wave.</td>
+<td width="50%"><img src="docs/screenshots/tema-renkli-en.png" alt="Colorful"><br><b>Colorful</b><br>Colour-coded cards distinguish file types.</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/tema-sade-en.png" alt="Simple"><br><b>Simple</b><br>Find categories and actions in the sidebar.</td>
+<td width="50%"><img src="docs/screenshots/tema-98-en.png" alt="98 mode"><br><b>98 mode</b><br>Watch individual connections in a classic table and block map.</td>
+</tr>
 </table>
+
+## Adding downloads and changing settings
+
+<img src="docs/screenshots/ekle-en.png" alt="Add download" width="49%"> <img src="docs/screenshots/ayarlar-en.png" alt="Settings" width="49%">
 
 ## 📦 Installation
 
-> 🪟 **Windows 10/11:** download `Nehir_<version>_x64-setup.exe` from [Releases](https://github.com/MustafaKemal0146/nehir/releases/latest) and run it; you can choose the install folder. The steps below are for Linux.
-
-> **Tested on:** Zorin OS 18 (Ubuntu 24.04 based). Expected to work on Ubuntu 22.04+/Debian 12+ and derivatives.
+**Nehir 2.0 ships for Linux x86_64 only.** Development for Windows has ended. The final Windows release was [1.2.0](https://github.com/MustafaKemal0146/nehir/releases/tag/v1.2.0).
 
 ### 1. Install the app
 
-Download the `.deb` from [**Releases**](https://github.com/MustafaKemal0146/nehir/releases/latest):
+Download the file for your distribution from the [release page](https://github.com/MustafaKemal0146/nehir/releases/tag/v2.0.0). Run the matching command in the download directory.
 
-```bash
-sudo apt install ./nehir_1.2.0_amd64.deb
-```
+| Linux | Command |
+|---|---|
+| Ubuntu / Debian | `sudo apt install ./nehir_2.0.0_amd64.deb` |
+| Fedora | `sudo dnf install ./nehir-2.0.0-1.x86_64.rpm` |
+| openSUSE Tumbleweed | `sudo zypper install ./nehir-2.0.0-1.x86_64.rpm` |
+| Arch Linux | `sudo pacman -U ./nehir-bin-2.0.0-1-x86_64.pkg.tar.zst` |
+| Flatpak | `flatpak install --user --bundle ./nehir-2.0.0-x86_64.flatpak` |
 
-Open **Nehir** from your menu. (`apt` installs the required libraries automatically.)
+To verify the signed checksums before installation, run `packaging/install.sh v2.0.0` from a trusted checkout. With Flatpak, open Nehir first. Tray integration, network tuning and browser auto-launch are unavailable. [Test matrix and package differences (Turkish)](docs/LINUX.md).
+
+Nehir checks for updates at startup at most once every 24 hours. Check manually in Settings at any time. In-app installation of signed updates requires a DEB installation managed by dpkg.
 
 ### 2. Load the browser extension
 
-The app puts the extension in `/usr/share/nehir/extension/`.
+Native packages put the extension in `/usr/share/nehir/extension/`.
 
 **Chrome / Brave / Edge / Chromium:**
 1. Open `chrome://extensions` and turn on **Developer mode**.
@@ -91,6 +105,8 @@ The app puts the extension in `/usr/share/nehir/extension/`.
 The Firefox package is ready but has been tested less than the Chromium-based ones.
 
 > Store releases (Chrome Web Store / Firefox AMO) are planned. Until then use the method above. The folder is fixed, so updating the app updates the extension too (just press **reload** in the browser).
+
+For Flatpak, extract the extension ZIP from the release page into a permanent directory and use it in the steps above.
 
 ### 3. Install `yt-dlp` for videos
 
@@ -108,7 +124,7 @@ Open Nehir → **Settings → Video → Install yt-dlp**. It installs into your 
 
 ## 🛜 Network optimisation
 
-The **Network** button (bottom left) inspects your computer's network settings and shows what can be improved:
+The **Network optimisation** tool inspects your computer's network settings and shows what can be improved:
 
 - **TCP/IP:** congestion control (BBR), packet queue (`fq`), TCP buffer ceilings, slow start after idle, MTU probing. Each setting shows its *current* and *recommended* value; anything already good is left alone.
 - **Wi-Fi driver:** power saving causes latency and low speed on some drivers (e.g. `iwlwifi`); it can be turned off in one click.
@@ -116,7 +132,7 @@ The **Network** button (bottom left) inspects your computer's network settings a
 
 <p align="center"><img src="docs/screenshots/ag-en.png" alt="Network optimisation panel" width="480"></p>
 
-**Honest expectations:** Nehir already downloads over parallel connections, which provides most of the speed. System tuning only makes a visible difference on high-latency/lossy links and on Wi-Fi; on a well-tuned system the gain is small (e.g. BBR already on). So the panel does not promise to "squeeze everything", it shows what can genuinely improve.
+BBR controls the sender. Enabling it on the receiving computer does not speed up downloads from a remote server.
 
 **Safety:** nothing changes without your approval. An administrator password is requested (`pkexec`, polkit). Everything written is fixed and documented ([`packaging/nehir-nettune`](packaging/nehir-nettune)): `/etc/sysctl.d/99-nehir-tcp.conf` and (for Wi-Fi) `/etc/NetworkManager/conf.d/99-nehir-wifi.conf`. Original values are backed up; **Revert** restores them all, and so does removing the package.
 
@@ -132,7 +148,7 @@ The **Network** button (bottom left) inspects your computer's network settings a
 - **Bridge:** the extension posts downloads to the app through a tiny HTTP API on `127.0.0.1`.
 - **Native host** (`nehir-host`): lets the browser start the app when it is closed. No URLs or cookies pass through it.
 - **Network tuning** (`nettune`): inspects the system read-only; the writing is done only with the user's approval by a small privileged helper.
-- **UI:** Tauri 2 with dependency-free JavaScript (≈50 KB).
+- **UI:** Tauri 2, Vite and four JavaScript themes.
 
 More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
@@ -157,7 +173,7 @@ sudo apt install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-
 git clone https://github.com/MustafaKemal0146/nehir && cd nehir
 
 cargo test                              # engine, manager and bridge tests
-(cd ui && npm install && npm run build) # UI
+(cd ui && npm ci && npm run build) # UI
 node extension/build.mjs                # extension → extension/dist/{chrome,firefox}
 cargo run -p nehir-app                  # run the app
 
@@ -170,17 +186,17 @@ To try the UI without building the app: `cd ui && npm run dev`. Outside Tauri it
 
 ## 🗺️ Roadmap
 
-- [ ] Flatpak (Flathub) and AppImage packages
+- [ ] Flathub and AppImage packages
 - [ ] Chrome Web Store and Firefox AMO releases
 - [x] Network optimisation (TCP/IP + Wi-Fi)
 - [x] Sleep / shut down when downloads finish
 - [x] File integrity verification (SHA-256, SHA-512, SHA-1, MD5)
 - [x] First-run setup wizard
-- [ ] Scheduler ("start at 02:00")
+- [x] Scheduler ("start at 02:00")
 - [ ] Playlist and channel downloads
 - [ ] Subtitles, cover art and MP3 tags
 - [ ] Download history and search
-- [ ] Bulk-download every link on a page
+- [x] Bulk-download every link on a page
 
 Got an idea or request? [Open an issue](https://github.com/MustafaKemal0146/nehir/issues).
 

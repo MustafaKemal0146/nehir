@@ -152,7 +152,7 @@ async fn add_download(State(ctx): State<Arc<Ctx>>, body: Bytes) -> Response {
     let Ok(req) = serde_json::from_slice::<NewDownload>(&body) else { return bad("invalid request") };
     // Eklenti uzak adres dışında hiçbir yola yazamaz: hedef klasörü yalnızca uygulama belirler.
     let req = NewDownload { save_dir: None, ..req };
-    match ctx.manager.add(req) {
+    match ctx.manager.from_browser(req) {
         Ok(d) => Json(json!({"ok": true, "id": d.id})).into_response(),
         Err(e) => bad(&e),
     }

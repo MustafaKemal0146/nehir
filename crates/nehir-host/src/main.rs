@@ -36,53 +36,25 @@ fn app_candidates() -> Vec<PathBuf> {
     }
     if let Ok(exe) = std::env::current_exe().and_then(|p| p.canonicalize()) {
         if let Some(dir) = exe.parent() {
-            c.push(dir.join(if cfg!(windows) { "nehir.exe" } else { "nehir" }));
+            c.push(dir.join("nehir"));
         }
     }
-    #[cfg(unix)]
     {
         c.push("/usr/bin/nehir".into());
         c.push("/opt/nehir/nehir".into());
     }
-    #[cfg(windows)]
-    {
-        for var in ["LOCALAPPDATA", "ProgramFiles"] {
-            if let Some(base) = std::env::var_os(var) {
-                let base = PathBuf::from(base);
-                // Kullanıcı başına kurulum (NSIS) ya da makine geneli kurulum.
-                c.push(base.join("Nehir").join("nehir.exe"));
-                c.push(base.join("Programs").join("Nehir").join("nehir.exe"));
-            }
-        }
-    }
     c
 }
 
-#[cfg(unix)]
 fn is_executable(p: &std::path::Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
 }
 
-#[cfg(windows)]
-fn is_executable(p: &std::path::Path) -> bool {
-    p.is_file()
-}
-
-/// Tarayıcı kapansa bile uygulama yaşasın: Unix'te ayrı süreç grubu, Windows'ta ayrık ve konsolsuz süreç.
 fn detach(cmd: &mut Command) -> &mut Command {
-    #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0)
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
     }
 }
 

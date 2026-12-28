@@ -2,6 +2,41 @@
 
 Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme [SemVer](https://semver.org/lang/tr/).
 
+## [2.0.0] — 2026-12-28
+
+Nehir 2.0, Linux için dört yeni görünüm, yenilenen tarayıcı eklentileri ve daha dayanıklı bir indirme motoruyla geliyor.
+
+**Windows desteği sona erdi.** Bundan sonra geliştirme Linux’a odaklanacak. Windows için yeni paket veya güncelleme yayımlanmayacak. Son Windows sürümü [1.2.0](https://github.com/MustafaKemal0146/nehir/releases/tag/v1.2.0) olarak erişilebilir kalacak.
+
+### Dört tema, tek indirme listesi
+
+İlk açılışta Modern tema geliyor. Ayarlar → Genel → Uygulama teması bölümünden görünümü değiştirebilirsin. Temalar arasında animasyonlu geçiş yaparken indirmeler devam eder. Yeni logo uygulamada, tepside ve tarayıcı eklentilerinde de yerini aldı.
+
+| Modern | Renkli |
+|:---:|:---:|
+| ![Modern](https://raw.githubusercontent.com/MustafaKemal0146/nehir/v2.0.0/docs/screenshots/tema-modern.png) | ![Renkli](https://raw.githubusercontent.com/MustafaKemal0146/nehir/v2.0.0/docs/screenshots/tema-renkli.png) |
+| **Sade** | **98 modu** |
+| ![Sade](https://raw.githubusercontent.com/MustafaKemal0146/nehir/v2.0.0/docs/screenshots/tema-sade.png) | ![98 modu](https://raw.githubusercontent.com/MustafaKemal0146/nehir/v2.0.0/docs/screenshots/tema-98.png) |
+
+### İndirmelerde neler değişti?
+
+- **Otomatik bağlantı sayısı** hız ölçümlerine göre ayarlanıyor. Sunucu ek bağlantıları reddederse Nehir daha az bağlantıyla devam etmeyi deniyor. Tek kullanımlık adreslerde ilk yanıt da kullanılıyor.
+- **Süresi dolan bağlantıları** aynı kayıt üzerinden yenileyebilirsin. Devam etmeden önce dosyanın kimliği ve istenen aralık kontrol ediliyor. İçerik değişmişse yarım dosya korunuyor.
+- **Hız sınırını** açıp kapatabilir, hazır değerlerden birini seçebilir veya tek bir indirmeye ayrı sınır koyabilirsin. Genel hız bütçesi video indirmelerini de kapsıyor.
+- **Toplu indirme** için sayfadaki bağlantıları eklentiden seçebilir, numaralı adresleri önizleyebilir veya site taramasını kullanabilirsin. Zamanlayıcıda gün, başlangıç ve durma saati seçilebiliyor.
+- **Kayıtların korunması** için okunamayan indirme listelerinin üzerine boş liste yazılması önlendi. Çıkışta çalışan indirmeler yeniden kuyruğa alınıyor.
+- **Güncelleme denetimi** açıkken Nehir başlangıçta 24 saatte bir yeni sürüme bakıyor. Bağlantı hataları bekleme süresini başlatmıyor. Ayarlar’dan elle de kontrol edebilirsin.
+
+### Hangi paketi indirmeliyim?
+
+Bu sürüm Linux x86_64 içindir. Ubuntu ve Debian için **.deb**, Fedora ve openSUSE için **.rpm**, Arch Linux için **.pkg.tar.zst** veya **PKGBUILD**, Flatpak destekli diğer sistemler için **.flatpak** dosyasını seç.
+
+Uygulama içinden imzalı güncelleme kurulumu yalnızca dpkg ile kurulan DEB paketinde destekleniyor. Diğer kurulumlarda uygun paketi elle güncelle. Flatpak’ta tepsi, tarayıcıdan otomatik başlatma, ağ optimizasyonu ve bilgisayarı uyutma veya kapatma yok.
+
+Chrome ve Firefox eklentileri ayrı ZIP dosyaları olarak da sunuluyor. Paketlenmemiş eklenti kullanıyorsan yeni dosyaları yükledikten sonra tarayıcının eklentiler sayfasından Nehir’i yenile.
+
+[Kurulum ve kullanım](https://github.com/MustafaKemal0146/nehir/blob/v2.0.0/README.md) · [English guide](https://github.com/MustafaKemal0146/nehir/blob/v2.0.0/README.en.md) · [Paketler ve imza doğrulaması](https://github.com/MustafaKemal0146/nehir/blob/v2.0.0/docs/LINUX.md)
+
 ## [1.2.0]: 2026-10-27
 
 Bu sürümle Nehir **Windows 10/11'de de çalışıyor**: kurulum paketi (`Nehir_1.2.0_x64-setup.exe`) ve Linux `.deb` paketi birlikte yayınlanır.

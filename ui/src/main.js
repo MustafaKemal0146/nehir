@@ -1,3 +1,6 @@
+import { DESIGNS, HERE, goDesign } from './design.js';
+import { expandUrls } from './batch.js';
+import { ask, checkUpdate, scanSite, speed, timerFields, renew } from './controls.js';
 import { api, isTauri } from './api.js';
 import { icon, hydrateIcons } from './icons.js';
 import { t, setLanguage, applyI18n, getLanguage } from './i18n.js';
@@ -54,6 +57,7 @@ const getLanguageShort = () => getLanguage();
 const DRM_HOSTS = /(netflix|primevideo|disneyplus|hbomax|max\.com|spotify|tv\.apple|hulu|paramountplus)/i;
 function errorText(d) {
   const e = String(d.error || '');
+  if (['file_changed','renew_link'].includes(e)) return t(e);
   if (e === 'ytdlp_missing') return t('ytdlpMissing');
   const disk = /^disk_full:(\d+):(\d+)$/.exec(e);
   if (disk) return Number(disk[2]) > 0 ? t('err.diskFull', { need: fmtSize(Number(disk[1])), free: fmtSize(Number(disk[2])) }) : t('err.diskFullShort');
@@ -129,11 +133,19 @@ function buildRow(d) {
   return row;
 }
 
+function pause(d) {
+  if (d.state==='downloading' && d.kind==='file' && !d.supports_ranges)
+    ask(t('restartWarning'), 'pause', () => api.pause(d.id));
+  else api.pause(d.id);
+}
 function actionButtons(d) {
   const b = [];
   const add = (ic, title, fn, cls = '') => b.push({ ic, title, fn, cls });
-  if (ACTIVE.has(d.state) || d.state === 'queued' || d.state === 'waiting') add('pause', t('pause'), () => api.pause(d.id));
-  if (d.state === 'paused' || d.state === 'failed') add('play', t('resume'), () => api.resume(d.id));
+  if (ACTIVE.has(d.state) || d.state === 'queued' || d.state === 'waiting') add('pause', t('pause'), () => pause(d));
+  if (d.error === 'file_changed') add('play', t('restart'), () => ask(t('restart'), 'add', () => api.add([d.url],false,null,d.checksum_expected)));
+  else if (d.state === 'paused' || d.state === 'failed') add('play', t('resume'), () => api.resume(d.id));
+  if (['paused','failed'].includes(d.state) && d.segments?.length) add('link', t('renew_link'), () => renew(d));
+  if (!['completed','cancelled'].includes(d.state)) add('gear', t('settings.speed'), () => speed(d));
   if (d.state === 'completed') { add('open', t('open'), () => api.openFile(d.id)); add('folder', t('folder'), () => api.openFolder(d.id)); }
   if (!['completed', 'cancelled'].includes(d.state)) add('x', t('cancel'), () => api.cancel(d.id), 'danger');
   add('trash', t('delete'), () => api.remove(d.id, d.state === 'completed' && confirmDeleteFile(d)), 'danger');
@@ -167,6 +179,7 @@ function updateRow(d) {
   if (d.state === 'completed' && d.stage !== 'verifying' && d.checksum_ok != null) {
     parts.push(`<span class="ck ${d.checksum_ok ? 'ok' : 'bad'}" title="${esc(d.checksum_ok ? t('ck.okLong') : t('ck.badLong'))}">${icon(d.checksum_ok ? 'shield' : 'alert', 13)} ${esc(d.checksum_ok ? t('ck.ok') : t('ck.bad'))} · ${esc(algoName(d.checksum_actual || d.checksum_expected))}</span>`);
   }
+  if (d.single_server || (d.kind==="file" && d.state==="downloading" && !d.supports_ranges)) parts.push(esc(t("single")));
   if (eta) parts.push(`${esc(eta)} ${esc(t('eta'))}`);
   if (d.state === 'failed' && d.error) parts.push(`<span class="err-text" title="${esc(d.error)}">${esc(errorText(d))}</span>`);
   if (d.state === 'waiting') parts.push(`<span title="${esc(d.error || '')}">${esc(t('err.waiting'))}</span>`);
@@ -308,14 +321,20 @@ function fillQuality() {
 const syncQualityField = () => {
   const video = $('#add-video').checked;
   $('#add-quality-field').hidden = !video;
-  $('#add-checksum-field').hidden = video || $('#add-urls').value.split('\n').filter((s) => isUrl(s)).length > 1;
+  let urls;
+  try { urls = expandUrls($('#add-urls').value); } catch { urls = null; }
+  $('#form-add [type=submit]').disabled = !urls?.length;
+  $('#batch').hidden = urls?.length === 0;
+  $('#batch summary').textContent = urls ? t('preview') + ' · ' + urls.length : t('invalidBatch');
+  $('#preview').textContent = urls?.join('\n') || '';
+  $('#add-checksum-field').hidden = video || urls?.length !== 1;
 };
 $('#add-urls').addEventListener('input', () => { $('#add-video').checked = $('#add-urls').value.split('\n').some(looksLikeVideo); syncQualityField(); });
 $('#add-video').addEventListener('change', syncQualityField);
 $('#add-cancel').onclick = () => $('#dlg-add').close();
 const CHECKSUM_RE = /^(?:(md5|sha-?1|sha-?256|sha-?512)\s*:\s*)?([a-f0-9]{32}|[a-f0-9]{40}|[a-f0-9]{64}|[a-f0-9]{128})$/i;
 $('#form-add').addEventListener('submit', async (e) => {
-  const urls = $('#add-urls').value.split('\n').map((s) => s.trim()).filter(isUrl);
+  const urls = expandUrls($('#add-urls').value);
   if (!urls.length) return;
   const typed = $('#add-checksum').value.trim();
   if (typed && !$('#add-checksum-field').hidden && !CHECKSUM_RE.test(typed)) {
@@ -351,6 +370,9 @@ async function openSettings() {
   const lang = el('select');
   [['auto', t('settings.langAuto')], ['tr', 'Türkçe'], ['en', 'English']].forEach(([v, n]) => lang.append(new Option(n, v, false, (['tr', 'en'].includes(s.language) ? s.language : 'auto') === v)));
   body.append(settingsField(t('settings.language'), lang));
+  const design = el('select');
+  DESIGNS.forEach(([v, tr, en]) => design.append(new Option(getLanguage() === 'tr' ? tr : en, v, false, v === HERE)));
+  body.append(settingsField(t('settings.design'), design));
   const dirIn = el('input'); dirIn.type = 'text'; dirIn.value = s.download_dir;
   const pick = el('button', null, esc(t('settings.choose'))); pick.type = 'button';
   pick.onclick = async () => { const p = await api.pickFolder(); if (p) dirIn.value = p; };
@@ -370,9 +392,11 @@ async function openSettings() {
   const conn = range('s-conn', 1, 32, s.max_connections);
   const conc = range('s-conc', 1, 10, s.max_concurrent);
   for (const r of [conn, conc]) r.firstElementChild.oninput = (e) => { r.lastElementChild.textContent = e.target.value; };
+  body.append(checkbox('s-automatic',t('automatic'),s.automatic_connections));
   body.append(settingsField(t('settings.connections'), conn));
   body.append(settingsField(t('settings.concurrent'), conc));
-  const speed = el('input'); speed.type = 'number'; speed.min = 0; speed.value = s.speed_limit_kbps;
+  const speed = el('input'); speed.type = 'number'; speed.min = 0; speed.step = 'any'; speed.value = s.speed_limit_kbps / 1024;
+  body.append(checkbox('s-limited', t('enabled'), s.speed_enabled));
   body.append(settingsField(t('settings.speed'), speed));
   const cap = el('textarea'); cap.rows = 3; cap.value = s.capture_extensions.join(' ');
   body.append(settingsField(t('settings.capture'), cap, t('settings.captureHint')));
@@ -400,21 +424,29 @@ async function openSettings() {
     yt.append(inst);
   }
   body.append(yt);
+  body.append(el('h4', null, esc(t('timer'))));
+  const readTimer = timerFields(body,s,downloads);
+  body.append(el('h4', null, esc(t('updates'))),checkbox('s-updates', t('updates'), s.auto_update));
+  const check = el('button',null,esc(t('checkNow')));
+  check.type='button';
+  check.onclick=async()=>{check.disabled=true; try{await checkUpdate(true);}catch{toast(t('updateError'),'bad');}finally{check.disabled=false;}};
+  body.append(check);
 
   const buttons = el('div', 'buttons');
   const cancel = el('button', null, esc(t('cancel'))); cancel.type = 'button'; cancel.onclick = () => $('#dlg-settings').close();
   const save = el('button', 'primary', esc(t('save'))); save.type = 'button';
   save.onclick = async () => {
     const next = {
-      ...s,
+      ...await api.getSettings(),
       language: lang.value, download_dir: dirIn.value.trim() || s.download_dir,
       categorize: $('#s-cat').checked, monitor_clipboard: $('#s-clip').checked, notifications: $('#s-notif').checked,
       close_to_tray: $('#s-tray').checked, autostart: $('#s-auto').checked,
       max_connections: Number($('#s-conn').value), max_concurrent: Number($('#s-conc').value),
-      speed_limit_kbps: Math.max(0, Number(speed.value) || 0), port: Number(port.value) || s.port,
+      timer: readTimer(), auto_update: $('#s-updates').checked, automatic_connections: $('#s-automatic').checked,
+      speed_enabled: $('#s-limited').checked, speed_limit_kbps: Math.round(Math.max(0,Number(speed.value)||0)*1024), port: Number(port.value) || s.port,
       capture_extensions: cap.value.split(/[\s,]+/).filter(Boolean), video_quality: q.value, http_version: http.value,
     };
-    try { settings = await api.setSettings(next); applyLanguage(); $('#dlg-settings').close(); } catch (e) { toast(`${t('toast.error')}: ${e}`, 'bad'); }
+    try { settings = await api.setSettings(next); applyLanguage(); $('#dlg-settings').close(); goDesign(design.value); } catch (e) { toast(`${t('toast.error')}: ${e}`, 'bad'); }
   };
   buttons.append(cancel, save);
   body.append(buttons);
@@ -635,9 +667,8 @@ async function renderWizard() {
     const open = el('button', 'primary', `${icon('open', 16)}<span>${esc(t('wiz.s2.open'))}</span>`); open.type = 'button';
     const note = el('p', 'hint');
     open.onclick = async () => {
-      try { await api.copyText(status.extension_path || ''); } catch {}
-      try { const b = await api.openExtensionsPage(); note.textContent = t('wiz.s2.opened', { b }); }
-      catch { note.textContent = t('wiz.s2.noBrowser'); }
+      try { await api.copyText('chrome://extensions/'); note.textContent = t('wiz.s2.opened'); }
+      catch (e) { toastError(e); }
     };
     const folder = el('button', null, `${icon('folder', 16)}<span>${esc(t('wiz.s2.folder'))}</span>`); folder.type = 'button';
     folder.onclick = () => api.openExtensionFolder().catch(toastError);
@@ -712,13 +743,28 @@ async function applyLanguage() {
   if ($('#dlg-wizard').open) renderWizard();
 }
 
+function quickLimit() {
+  const limit = $('#quick-limit');
+  limit.replaceChildren(new Option(t('unlimited'),0));
+  const current = settings.speed_enabled ? settings.speed_limit_kbps : 0;
+  for (const n of new Set([1024,2048,5120,10240,20480,current])) {
+    if (n) limit.append(new Option((n/1024)+' '+t('mb'),n,false,n===current));
+  }
+  limit.onchange = async () => {
+    const s = await api.getSettings();
+    settings = await api.setSettings({...s,speed_enabled:!!Number(limit.value),speed_limit_kbps:Number(limit.value)||s.speed_limit_kbps});
+    quickLimit();
+  };
+}
+
 async function main() {
   hydrateIcons();
   settings = await api.getSettings();
   await syncLanguage();
   applyI18n();
-  // Ağ optimizasyonu yalnızca Linux'ta var (TCP/BBR ayarları, polkit); Windows'ta bölüm gizlenir.
-  if (status && status.net_supported === false) $('#btn-net').style.display = 'none';
+  quickLimit();
+  $('#btn-scan').onclick = () => scanSite(openAddDialog);
+  if (isTauri) checkUpdate(false).catch(() => {});
   for (const d of await api.list()) downloads.set(d.id, d);
   renderNav();
   renderList();
@@ -731,7 +777,7 @@ async function main() {
   });
   await api.on('download-removed', (id) => { downloads.delete(id); expanded.delete(id); rows.get(id)?.remove(); rows.delete(id); renderNav(); renderList(); });
   await api.on('download-completed', (d) => { if (settings?.notifications) toast(`${t('toast.completed')}: ${d.file_name}`, 'ok'); });
-  await api.on('settings-changed', (s) => { settings = s; applyLanguage(); });
+  await api.on('settings-changed', (s) => { settings = s; applyLanguage(); quickLimit(); });
   await api.on('clipboard-url', (url) => toast(`${t('toast.clipboard')}`, '', { label: t('add'), fn: () => openAddDialog(url) }));
   await api.on('open-add-dialog', () => openAddDialog());
   await api.on('after-all-changed', (a) => { afterAction = a || 'none'; renderAfter(); });
@@ -750,7 +796,7 @@ async function main() {
   $('#btn-settings').onclick = openSettings;
   $('#btn-browser').onclick = openBrowserDialog;
   $('#btn-net').onclick = openNetDialog;
-  $('#btn-pause-all').onclick = () => api.pauseAll();
+  $('#btn-pause-all').onclick = () => [...downloads.values()].some(d=>d.kind==='file' && d.state==='downloading' && !d.supports_ranges) ? ask(t('restartWarning'),'pauseAll',()=>api.pauseAll()) : api.pauseAll();
   $('#btn-resume-all').onclick = () => api.resumeAll();
   $('#btn-clear').onclick = () => api.clearFinished();
   $('#search').addEventListener('input', (e) => { query = e.target.value.trim().toLowerCase(); renderList(); });
@@ -778,4 +824,4 @@ async function main() {
     $('#win-close').onclick = () => api.win.close();
   } else document.title = 'Nehir (önizleme)';
 }
-main();
+main().finally(() => window.nehirGecis?.hazir());

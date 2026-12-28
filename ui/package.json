@@ -5,12 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 5173 --strictPort",
-    "build": "vite build"
+    "build": "node build.mjs"
   },
   "devDependencies": {
     "vite": "^6.0.0"
   },
   "dependencies": {
+    "@fontsource-variable/archivo": "~5.2.0",
+    "@fontsource-variable/geist": "~5.2.0",
+    "@fontsource-variable/onest": "~5.2.0",
+    "@fontsource-variable/unbounded": "~5.2.0",
     "@tauri-apps/api": "^2.0.0"
   }
 }

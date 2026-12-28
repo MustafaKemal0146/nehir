@@ -1,0 +1,17 @@
+{
+  "name": "nehir-ui-modern",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5181 --strictPort",
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "~5.2.0",
+    "@tauri-apps/api": "^2.0.0"
+  }
+}

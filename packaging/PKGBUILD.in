@@ -1,0 +1,18 @@
+pkgname=nehir-bin
+pkgver=@VERSION@
+pkgrel=1
+options=('!debug')
+pkgdesc="Multi-connection download manager with browser integration"
+arch=('@ARCH@')
+url="https://github.com/MustafaKemal0146/nehir"
+license=('MIT')
+provides=('nehir')
+conflicts=('nehir')
+depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'xdg-utils' 'python' 'openssl' 'xdotool')
+optdepends=('ffmpeg' 'polkit')
+source=("$url/releases/download/v$pkgver/@DEB@")
+sha256sums=('@HASH@')
+package() {
+  bsdtar -xf "$srcdir"/data.tar.* -C "$pkgdir"
+  install -Dm644 "$pkgdir/usr/share/doc/nehir/copyright" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

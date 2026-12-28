@@ -17,6 +17,8 @@ let tab = null;
 let online = false;
 
 function applyLabels() {
+  for (const key of ["linksTitle","selectAll","sendLinks"]) $(key).textContent = t(key);
+  $("query").placeholder = t("query");
   $('chipText').textContent = t(online ? 'statusOnline' : 'statusOffline');
   $('offlineText').textContent = t('statusOffline');
   $('launch').textContent = t('launch');
@@ -136,3 +138,40 @@ $('pageAudio').onclick = () => sendPage(true, $('pageAudio'));
   setInterval(refreshMedia, 2500);
   setInterval(refreshStatus, 4000);
 })();
+
+$('batch').ontoggle = async () => {
+  if (!$('batch').open || !tab || $('links').childElementCount) return;
+  let links;
+  try { links = await api.tabs.sendMessage(tab.id, { type:'pageLinks' }, { frameId:0 }); } catch {}
+  if (!links?.length) { $('links').textContent = t('emptyLinks'); return; }
+  const types = new Set();
+  const rows = links.map(([url, title]) => {
+    const label = el('label'), box = el('input');
+    const path = new URL(url).pathname;
+    const ext = path.match(/\.([a-z0-9]{1,12})$/i)?.[1].toLowerCase() || '—';
+    types.add(ext);
+    box.type = 'checkbox';
+    label.title = url;
+    label.append(box, el('span', null, title || path.split('/').pop() || url));
+    $('links').append(label);
+    return { label, box, url, ext, text:(url+' '+title).toLowerCase() };
+  });
+  $('type').replaceChildren(new Option(t('type'), ''));
+  for (const type of [...types].sort()) $('type').append(new Option(type,type));
+  $('query').oninput = $('type').onchange = () => {
+    $('all').checked = false;
+    for (const r of rows) r.label.hidden = !r.text.includes($('query').value.toLowerCase()) || (!!$('type').value && $('type').value !== r.ext);
+  };
+  $('all').onchange = () => { for (const r of rows) if (!r.label.hidden) r.box.checked = $('all').checked; };
+  $('sendLinks').onclick = async () => {
+    const selected = rows.filter(r => !r.label.hidden && r.box.checked);
+    $('sendLinks').disabled = true;
+    let done = 0;
+    for (const r of selected) {
+      const result = await send({ type:'download', url:r.url, kind:'file', referer:tab.url, tabId:tab.id });
+      if (result?.ok) { done++; r.box.checked = false; }
+      $('sendLinks').textContent = t('sendLinks')+' · '+done+'/'+selected.length;
+    }
+    $('sendLinks').disabled = false;
+  };
+};

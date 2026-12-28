@@ -6,6 +6,15 @@
   window.__nehirContent = true;
 
   const api = globalThis.browser ?? globalThis.chrome;
+  api.runtime.onMessage.addListener((msg, sender, respond) => {
+    if (msg.type !== "pageLinks" || sender.id !== api.runtime.id) return;
+    const links = new Map();
+    for (const a of document.links) {
+      if (/^https?:$/i.test(a.protocol) && a.href.length <= 8192) links.set(a.href, (a.textContent || "").trim().slice(0, 120));
+      if (links.size === 500) break;
+    }
+    respond([...links]);
+  });
   const I = globalThis.NehirI18n;
   const send = (msg) => { try { return api.runtime.sendMessage(msg); } catch { return Promise.resolve(null); } };
 
@@ -104,6 +113,7 @@
   // sayfa yenilenince ya da başka videoya geçilince (adres değişince) düğme geri gelir.
   let closedFor = null;
 
+  const ICON_DL = '<svg width="26" height="26" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><clipPath id="c"><circle cx="64" cy="64" r="62"/></clipPath><g clip-path="url(#c)"><rect width="128" height="72" fill="#1f5cff"/><circle cx="64" cy="46" r="20" fill="#ffffff"/><path d="M0 62C22 42 40 44 64 58C88 44 106 42 128 62V128H98L72 92L56 128H0Z" fill="#0b2478"/><path d="M62 57C80 64 84 70 66 77C40 87 34 98 46 128H108C78 104 82 92 92 82C104 69 90 60 66 57Z" fill="#8fd3ff"/></g></svg>';
   const box = document.createElement('div');
   box.style.cssText = 'all:initial;position:fixed;z-index:2147483647;display:none;';
   const root = box.attachShadow({ mode: 'closed' });
@@ -112,7 +122,7 @@
       *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
       .wrap{position:relative;width:34px;height:34px}
       .main{all:unset;box-sizing:border-box;width:34px;height:34px;border-radius:10px;cursor:pointer;display:grid;place-items:center;color:#fff;
-        background:linear-gradient(135deg,#1257e6,#05b4d6);box-shadow:0 2px 10px rgba(0,0,0,.45);transition:transform .12s,filter .12s}
+        background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.45);transition:transform .12s,filter .12s}
       .main:hover{transform:scale(1.07);filter:brightness(1.1)}
       .x{all:unset;box-sizing:border-box;position:absolute;top:-7px;right:-7px;width:18px;height:18px;border-radius:50%;cursor:pointer;display:grid;place-items:center;
         background:#0f1624;color:#c9d3e6;border:1px solid rgba(255,255,255,.18);opacity:0;transition:opacity .12s}
@@ -142,7 +152,7 @@
     <div class="wrap">
       <div class="toast"></div>
       <button class="main" type="button" aria-label="Nehir">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-5-5m5 5l5-5M5 21h14"/></svg>
+        ${ICON_DL}
       </button>
       <button class="x" type="button" aria-label="×">
         <svg width="9" height="9" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -155,8 +165,7 @@
   const toastEl = $('.toast');
   document.documentElement.appendChild(box);
 
-  const ICON_DL = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-5-5m5 5l5-5M5 21h14"/></svg>';
-  const ICON_OK = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const ICON_OK = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0b2478" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
   const ICON_VIDEO = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="M16 10l5-3v10l-5-3"/></svg>';
   const ICON_MUSIC = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
   const ICON_BACK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>';

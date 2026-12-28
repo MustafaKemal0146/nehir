@@ -16,6 +16,7 @@ use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+const REQUEUE: u8 = 5;
 const INTENT_NONE: u8 = 0;
 const INTENT_PAUSE: u8 = 1;
 const INTENT_CANCEL: u8 = 2;
@@ -55,12 +56,18 @@ impl From<String> for Fail {
 }
 impl From<&str> for Fail {
     fn from(msg: &str) -> Fail {
-        Fail { msg: msg.to_string(), transient: false }
+        Fail {
+            msg: msg.to_string(),
+            transient: false,
+        }
     }
 }
 impl Fail {
     fn from_engine(e: EngineError) -> Fail {
-        Fail { transient: e.is_transient(), msg: e.to_string() }
+        Fail {
+            transient: e.is_transient(),
+            msg: e.to_string(),
+        }
     }
 }
 
@@ -81,7 +88,13 @@ pub struct Tuning {
 
 impl Default for Tuning {
     fn default() -> Self {
-        Tuning { max_attempts: engine::DEFAULT_MAX_ATTEMPTS, backoff_scale: 1.0, retry_unit_ms: 5_000, probe_ms: 5_000, tick_ms: 1_000 }
+        Tuning {
+            max_attempts: engine::DEFAULT_MAX_ATTEMPTS,
+            backoff_scale: 1.0,
+            retry_unit_ms: 5_000,
+            probe_ms: 5_000,
+            tick_ms: 1_000,
+        }
     }
 }
 
@@ -95,6 +108,10 @@ struct SpeedSample {
 }
 
 struct Inner {
+    local_limits: Mutex<HashMap<Uuid, Arc<SpeedLimit>>>,
+    renewal: Mutex<Option<(Uuid, Instant)>>,
+    stopping: std::sync::atomic::AtomicBool,
+    limits: Mutex<HashMap<String, (Instant, u32)>>,
     items: Mutex<Vec<Download>>,
     tasks: Mutex<HashMap<Uuid, Running>>,
     samples: Mutex<HashMap<Uuid, SpeedSample>>,
@@ -116,6 +133,30 @@ pub struct Manager {
     inner: Arc<Inner>,
 }
 
+fn file_budget(s: &Settings, videos: usize) -> u64 {
+    let slots = s.max_concurrent.max(1) as u64;
+    let limit = s.limit();
+    if limit == 0 {
+        0
+    } else {
+        (limit - limit / slots * (videos as u64).min(slots)).max(1)
+    }
+}
+
+#[test]
+fn shared_video_budget() {
+    let mut s = Settings {
+        speed_limit_kbps: 1024,
+        max_concurrent: 3,
+        ..Default::default()
+    };
+    assert_eq!(file_budget(&s, 0), 1048576);
+    assert_eq!(file_budget(&s, 2) + 2 * (s.limit() / 3), s.limit());
+    s.speed_enabled = false;
+    assert_eq!(file_budget(&s, 2), 0);
+    assert_eq!(s.speed_limit_kbps, 1024);
+}
+
 fn public(d: &Download) -> Download {
     let mut c = d.clone();
     c.cookie_header = None;
@@ -125,13 +166,12 @@ fn public(d: &Download) -> Download {
 impl Manager {
     /// Tokio çalışma zamanı içinde çağrılmalı.
     pub fn new(paths: Paths) -> Manager {
-        let settings = Settings::load(&paths.settings_file());
-        let mut items: Vec<Download> = std::fs::read(paths.downloads_file())
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
-        // Uygulama/bilgisayar kapanırken yarıda kalanları kullanıcı durdurmadı; açılışta kendiliğinden sürer.
-        // (Kullanıcının bilerek duraklattıkları `Paused` kalır.)
+        Self::try_new(paths).expect("Kayıt okunamadı")
+    }
+    pub fn try_new(paths: Paths) -> Result<Manager, String> {
+        let settings: Settings = crate::settings::read_state(&paths.settings_file())?;
+        let settings = settings.sanitized();
+        let mut items: Vec<Download> = crate::settings::read_state(&paths.downloads_file())?;
         for d in &mut items {
             if d.state.is_active() {
                 d.state = State::Queued;
@@ -143,8 +183,12 @@ impl Manager {
             }
         }
         let (tx, _) = broadcast::channel(512);
-        let limiter = SpeedLimit::new(settings.speed_limit_kbps * 1024);
+        let limiter = SpeedLimit::new(settings.limit());
         let inner = Arc::new(Inner {
+            local_limits: Mutex::default(),
+            renewal: Mutex::default(),
+            stopping: false.into(),
+            limits: Mutex::default(),
             items: Mutex::new(items),
             tasks: Mutex::new(HashMap::new()),
             samples: Mutex::new(HashMap::new()),
@@ -162,7 +206,7 @@ impl Manager {
         let m = Manager { inner };
         m.schedule();
         m.spawn_retry_loop();
-        m
+        Ok(m)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
@@ -180,10 +224,22 @@ impl Manager {
 
     pub fn update_settings(&self, new: Settings) -> Settings {
         let new = new.sanitized();
-        self.inner.limiter.set(new.speed_limit_kbps * 1024);
-        *self.inner.settings.write().unwrap() = new.clone();
+        let mut guard = self.inner.settings.write().unwrap();
+        let old = guard.clone();
         if let Err(e) = new.save(&self.inner.paths.settings_file()) {
             tracing::warn!("ayarlar yazılamadı: {e}");
+            return old;
+        }
+        *guard = new.clone();
+        drop(guard);
+        if old.limit() != new.limit() || old.max_concurrent != new.max_concurrent {
+            for d in self
+                .list()
+                .into_iter()
+                .filter(|d| d.kind == Kind::Video && d.state == State::Downloading)
+            {
+                self.requeue(d.id);
+            }
         }
         let _ = self.inner.tx.send(Event::Settings(new.clone()));
         self.schedule();
@@ -199,7 +255,11 @@ impl Manager {
     }
 
     pub fn note_extension(&self, browser: &str) {
-        self.inner.extensions_seen.lock().unwrap().insert(browser.to_string(), util::now_secs());
+        self.inner
+            .extensions_seen
+            .lock()
+            .unwrap()
+            .insert(browser.to_string(), util::now_secs());
     }
     pub fn extensions_seen(&self) -> HashMap<String, u64> {
         self.inner.extensions_seen.lock().unwrap().clone()
@@ -211,6 +271,9 @@ impl Manager {
     // ---------- Komutlar ----------
 
     pub fn add(&self, req: NewDownload) -> Result<Download, String> {
+        if self.inner.stopping.load(Ordering::SeqCst) {
+            return Err("stopping".into());
+        }
         let url = req.url.trim().to_string();
         let parsed = url::Url::parse(&url).map_err(|_| "geçersiz adres".to_string())?;
         if !matches!(parsed.scheme(), "http" | "https") || url.len() > 8192 {
@@ -222,7 +285,9 @@ impl Manager {
             // Aynı adresin art arda gelen kopya isteklerini birleştir.
             let items = self.inner.items.lock().unwrap();
             if let Some(d) = items.iter().find(|d| {
-                d.url == url && d.kind == req.kind && matches!(d.state, State::Queued | State::Probing | State::Downloading)
+                d.url == url
+                    && d.kind == req.kind
+                    && matches!(d.state, State::Queued | State::Probing | State::Downloading)
                     && util::now_secs().saturating_sub(d.created_at) < 30
             }) {
                 return Ok(public(d));
@@ -271,6 +336,10 @@ impl Manager {
             speed: 0.0,
             segments: Vec::new(),
             segment_count: req.segments.unwrap_or(settings.max_connections).clamp(1, 32),
+            check_overlap: false,
+            identity: Default::default(),
+            limit_kbps: 0,
+            single_server: false,
             supports_ranges: false,
             error: None,
             stage: None,
@@ -281,7 +350,9 @@ impl Manager {
             cookie_header: req.cookie_header.filter(|s| !s.is_empty()),
             extra_headers: req.headers,
             explicit_dir,
-            quality: req.quality.filter(|q| q == "audio" || q == "best" || q.chars().all(|c| c.is_ascii_digit())),
+            quality: req
+                .quality
+                .filter(|q| q == "audio" || q == "best" || q.chars().all(|c| c.is_ascii_digit())),
             title_hint: req
                 .title_hint
                 .as_deref()
@@ -299,14 +370,22 @@ impl Manager {
             retry_mark: 0,
             protocol: None,
             // Video dönüştürüldüğü (birleştirme, MP3) için özet yalnızca düz dosyalarda anlamlıdır.
-            checksum_expected: req.checksum.as_deref().filter(|_| req.kind == Kind::File).and_then(checksum::normalize),
+            checksum_expected: req
+                .checksum
+                .as_deref()
+                .filter(|_| req.kind == Kind::File)
+                .and_then(checksum::normalize),
             checksum_actual: None,
             checksum_ok: None,
         };
         let out = public(&d);
         self.inner.items.lock().unwrap().insert(0, d);
         let _ = self.inner.tx.send(Event::Updated(out.clone()));
-        self.save_now();
+        if let Err(e) = self.persist() {
+            self.inner.items.lock().unwrap().retain(|d| d.id != id);
+            let _ = self.inner.tx.send(Event::Removed(id));
+            return Err(e.to_string());
+        }
         self.schedule();
         Ok(out)
     }
@@ -324,6 +403,10 @@ impl Manager {
     }
 
     pub fn resume(&self, id: Uuid) {
+        if let Some(r) = self.inner.tasks.lock().unwrap().get(&id) {
+            let _ = r.intent.compare_exchange(INTENT_PAUSE, REQUEUE, Ordering::SeqCst, Ordering::SeqCst);
+            return;
+        }
         self.update(id, |d| {
             if matches!(d.state, State::Paused | State::Failed) {
                 d.state = State::Queued;
@@ -334,15 +417,136 @@ impl Manager {
         self.schedule();
     }
 
+    pub fn arm_renewal(&self, id: Uuid) -> Result<(), String> {
+        let d = self.get(id).ok_or("not_found")?;
+        let page = d
+            .referer
+            .filter(|r| url::Url::parse(r).is_ok_and(|u| matches!(u.scheme(), "http" | "https")))
+            .ok_or("invalid_url")?;
+        *self.inner.renewal.lock().unwrap() = Some((id, Instant::now()));
+        crate::platform::open_path(std::path::Path::new(&page))
+    }
+
+    pub fn from_browser(&self, req: NewDownload) -> Result<Download, String> {
+        let mut armed = self.inner.renewal.lock().unwrap();
+        if let Some((id, at)) = *armed {
+            if let Some(d) = self.get(id).filter(|d| {
+                d.error.as_deref() == Some("renew_link")
+                    && at.elapsed().as_secs() < 300
+                    && req.kind == Kind::File
+                    && d.referer.is_some()
+                    && req.referer == d.referer
+                    && req.filename.as_ref().is_some_and(|f| util::sanitize_file_name(f) == d.file_name)
+            }) {
+                *armed = None;
+                drop(armed);
+                self.renew(d.id, req)?;
+                return self.get(id).ok_or("not_found".into());
+            }
+        }
+        drop(armed);
+        self.add(req)
+    }
+
+    pub fn renew(&self, id: Uuid, req: NewDownload) -> Result<(), String> {
+        let url = url::Url::parse(req.url.trim()).map_err(|_| "invalid_url")?;
+        if !matches!(url.scheme(), "http" | "https") || req.url.len() > 8192 {
+            return Err("invalid_url".into());
+        }
+        self.update(id, |d| {
+            if d.kind != Kind::File || !matches!(d.state, State::Failed | State::Paused) || d.segments.is_empty() {
+                return Err("not_ready");
+            }
+            d.check_overlap = true;
+            d.url = url.into();
+            d.cookie_header = req.cookie_header;
+            d.extra_headers = req.headers;
+            d.user_agent = req.user_agent;
+            d.referer = req.referer;
+            d.fallback_urls.clear();
+            d.state = State::Queued;
+            d.error = None;
+            d.retries = 0;
+            Ok(())
+        })
+        .ok_or("not_found")??;
+        self.save_now();
+        self.schedule();
+        Ok(())
+    }
+
+    fn requeue(&self, id: Uuid) {
+        if let Some(r) = self.inner.tasks.lock().unwrap().get(&id) {
+            if r.intent
+                .compare_exchange(INTENT_NONE, REQUEUE, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                r.cancel.cancel()
+            }
+        }
+    }
+
+    pub fn set_limit(&self, id: Uuid, kbps: u64) {
+        if self.update(id, |d| {
+            d.limit_kbps = kbps;
+            d.state == State::Downloading && d.kind == Kind::Video
+        }) == Some(true)
+        {
+            self.requeue(id)
+        }
+        if let Some(local) = self.inner.local_limits.lock().unwrap().get(&id) {
+            local.set(kbps.saturating_mul(1024))
+        }
+        self.save_now();
+    }
+
+    pub async fn shutdown(&self) -> Result<(), String> {
+        self.inner.stopping.store(true, Ordering::SeqCst);
+        for r in self.inner.tasks.lock().unwrap().values() {
+            if r.intent
+                .compare_exchange(INTENT_NONE, REQUEUE, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                r.cancel.cancel()
+            }
+        }
+        while !self.inner.tasks.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        self.persist().map_err(|e| e.to_string())?;
+        self.settings().save(&self.inner.paths.settings_file()).map_err(|e| e.to_string())
+    }
+
+    pub fn restart_queue(&self) {
+        self.inner.stopping.store(false, Ordering::SeqCst);
+        self.schedule()
+    }
+
     pub fn pause_all(&self) {
-        let ids: Vec<Uuid> = self.inner.items.lock().unwrap().iter().filter(|d| matches!(d.state, State::Queued | State::Waiting) || d.state.is_active()).map(|d| d.id).collect();
+        let ids: Vec<Uuid> = self
+            .inner
+            .items
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|d| matches!(d.state, State::Queued | State::Waiting) || d.state.is_active())
+            .map(|d| d.id)
+            .collect();
         for id in ids {
             self.pause(id);
         }
     }
 
     pub fn resume_all(&self) {
-        let ids: Vec<Uuid> = self.inner.items.lock().unwrap().iter().filter(|d| d.state == State::Paused).map(|d| d.id).collect();
+        let ids: Vec<Uuid> = self
+            .inner
+            .items
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|d| d.state == State::Paused)
+            .map(|d| d.id)
+            .collect();
         for id in ids {
             self.resume(id);
         }
@@ -418,7 +622,7 @@ impl Manager {
             .lock()
             .unwrap()
             .iter()
-            .filter(|d| matches!(d.state, State::Completed | State::Cancelled | State::Failed))
+            .filter(|d| matches!(d.state, State::Completed | State::Cancelled))
             .map(|d| d.id)
             .collect();
         for id in ids {
@@ -467,11 +671,18 @@ impl Manager {
     }
 
     fn schedule(&self) {
-        let max = self.settings().max_concurrent as usize;
+        let settings = self.settings();
+        let max = settings.max_concurrent as usize;
         loop {
+            let mut tasks = self.inner.tasks.lock().unwrap();
+            if self.inner.stopping.load(Ordering::SeqCst) {
+                break;
+            }
             let next = {
                 let mut items = self.inner.items.lock().unwrap();
                 let active = items.iter().filter(|d| d.state.is_active()).count();
+                let videos = items.iter().filter(|d| d.kind == Kind::Video && d.state.is_active()).count();
+                self.inner.limiter.set(file_budget(&settings, videos));
                 if active >= max {
                     break;
                 }
@@ -485,25 +696,44 @@ impl Manager {
                     None => None,
                 }
             };
+            if next.as_ref().is_some_and(|(_, d)| d.kind == Kind::Video) {
+                let videos = self
+                    .inner
+                    .items
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|d| d.kind == Kind::Video && d.state.is_active())
+                    .count();
+                self.inner.limiter.set(file_budget(&settings, videos));
+            }
             let Some((id, snap)) = next else { break };
             let _ = self.inner.tx.send(Event::Updated(snap));
-            let running = Running { cancel: CancellationToken::new(), intent: Arc::new(AtomicU8::new(INTENT_NONE)) };
+            let running = Running {
+                cancel: CancellationToken::new(),
+                intent: Arc::new(AtomicU8::new(INTENT_NONE)),
+            };
             let cancel = running.cancel.clone();
             let intent = running.intent.clone();
-            self.inner.tasks.lock().unwrap().insert(id, running);
+            tasks.insert(id, running);
             let m = self.clone();
             self.inner.rt.spawn(async move {
                 let result = m.run_one(id, cancel).await;
-                m.finish(id, result, intent.load(Ordering::SeqCst));
+                m.finish(id, result, intent);
             });
         }
     }
 
+    fn persist(&self) -> std::io::Result<()> {
+        let mut last = self.inner.last_save.lock().unwrap();
+        let data = serde_json::to_vec(&*self.inner.items.lock().unwrap())?;
+        write_atomic(&self.inner.paths.downloads_file(), &data, 0o600)?;
+        *last = Instant::now();
+        Ok(())
+    }
     fn save_now(&self) {
-        *self.inner.last_save.lock().unwrap() = Instant::now();
-        let data = serde_json::to_vec(&*self.inner.items.lock().unwrap()).unwrap_or_default();
-        if let Err(e) = write_atomic(&self.inner.paths.downloads_file(), &data, 0o600) {
-            tracing::warn!("indirme listesi yazılamadı: {e}");
+        if let Err(e) = self.persist() {
+            tracing::error!("indirme listesi yazılamadı: {e}")
         }
     }
 
@@ -518,7 +748,9 @@ impl Manager {
         let mut h: Vec<(String, String)> = Vec::new();
         h.push((
             "User-Agent".into(),
-            d.user_agent.clone().unwrap_or_else(|| "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36".into()),
+            d.user_agent.clone().unwrap_or_else(|| {
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36".into()
+            }),
         ));
         if let Some(r) = &d.referer {
             h.push(("Referer".into(), r.clone()));
@@ -527,7 +759,10 @@ impl Manager {
             h.push(("Cookie".into(), c.clone()));
         }
         for (k, v) in &d.extra_headers {
-            if !matches!(k.to_ascii_lowercase().as_str(), "host" | "content-length" | "range" | "accept-encoding" | "user-agent" | "referer" | "cookie") {
+            if !matches!(
+                k.to_ascii_lowercase().as_str(),
+                "host" | "content-length" | "range" | "accept-encoding" | "user-agent" | "referer" | "cookie"
+            ) {
                 h.push((k.clone(), v.clone()));
             }
         }
@@ -557,14 +792,30 @@ impl Manager {
             _ => (self.inner.client.clone(), Some(self.inner.client_h2.clone())),
         };
 
-        let can_resume = d.total_bytes > 0 && !d.segments.is_empty() && d.part_path().exists() && !d.file_name.is_empty();
+        let host = url::Url::parse(&d.url).map_err(|_| "invalid_url")?.origin().ascii_serialization();
+        let ceiling = self
+            .inner
+            .limits
+            .lock()
+            .unwrap()
+            .get(&host)
+            .filter(|(t, _)| t.elapsed().as_secs() < 86400)
+            .map(|v| v.1)
+            .unwrap_or(32)
+            .min(d.segment_count);
+        let mut first = None;
+        let can_resume = d.total_bytes > 0
+            && !d.segments.is_empty()
+            && d.part_path().metadata().is_ok_and(|m| m.len() > 0 || d.received_bytes > 0)
+            && !d.file_name.is_empty();
         let (segments, total, resume) = if can_resume {
             (d.segments.clone(), Some(d.total_bytes as u64), true)
         } else {
-            let info = tokio::select! {
-                r = engine::probe(&client, &d.url, &headers) => r.map_err(Fail::from_engine)?,
+            let (info, identity, resp) = tokio::select! {
+                r = engine::begin(&client, &d.url, &headers) => r.map_err(Fail::from_engine)?,
                 _ = cancel.cancelled() => return Ok(Done::Stopped),
             };
+            first = Some(resp);
             let mut name = if !d.file_name.is_empty() {
                 d.file_name.clone()
             } else if let Some(hint) = d.title_hint.clone() {
@@ -593,28 +844,40 @@ impl Manager {
             if settings.categorize && !d.explicit_dir && category != Category::Other && d.dir == settings.download_dir {
                 dir = dir.join(category.folder_name());
             }
-            tokio::fs::create_dir_all(&dir).await.map_err(|e| format!("klasör oluşturulamadı: {e}"))?;
+            tokio::fs::create_dir_all(&dir)
+                .await
+                .map_err(|e| format!("klasör oluşturulamadı: {e}"))?;
             // Yer yetmeyecekse indirmeye hiç başlama (saatler sonra yarıda kalmasın).
             if let (Some(total), Some(free)) = (info.total, engine::free_space(&dir)) {
                 if total > free {
                     return Err(Fail::from_engine(engine::disk_full_error(total, free)));
                 }
             }
-            let name = util::unique_file_name(&dir, &name);
-            // Aynı anda gelen başka bir indirme aynı adı almasın.
             let work = dir.join(WORK_DIR_NAME);
-            let _ = std::fs::create_dir_all(&work);
-            crate::platform::hide_path(&work); // Windows'ta baştaki nokta gizlemez; nitelik gerekir.
-            let _ = std::fs::OpenOptions::new().write(true).create(true).truncate(true).open(work.join(format!("{name}.nehirpart")));
-
+            std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+            let name = loop {
+                let next = util::unique_file_name(&dir, &name);
+                let part = work.join(format!("{next}.nehirpart"));
+                match std::fs::OpenOptions::new().write(true).create_new(true).open(&part) {
+                    Ok(_) => break next,
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && part.exists() => continue,
+                    Err(e) => return Err(e.to_string().into()),
+                }
+            };
             let segments = if info.ranges {
-                engine::plan_segments(info.total.unwrap_or(0), d.segment_count, 512 * 1024)
+                engine::plan_segments(
+                    info.total.unwrap_or(0),
+                    if settings.automatic_connections { ceiling.min(8) } else { ceiling },
+                    512 * 1024,
+                )
             } else {
                 Vec::new()
             };
             let total_i = info.total.map(|t| t as i64).unwrap_or(-1);
             let (n2, d2, s2) = (name.clone(), dir.clone(), segments.clone());
             self.update(id, move |it| {
+                it.identity = identity;
+                it.single_server = ceiling == 1 && d.segment_count > 1;
                 it.file_name = n2;
                 it.dir = d2;
                 it.category = category;
@@ -623,7 +886,7 @@ impl Manager {
                 it.segments = s2;
                 it.received_bytes = 0;
             });
-            self.save_now();
+            self.persist().map_err(|e| e.to_string())?;
             (segments, info.total, false)
         };
 
@@ -633,7 +896,7 @@ impl Manager {
             url: d.url.clone(),
             headers,
             part_path: d.part_path(),
-            max_connections: d.segment_count,
+            max_connections: ceiling,
             min_segment_size: 512 * 1024,
             segments,
             total,
@@ -644,7 +907,41 @@ impl Manager {
             fallback_client,
         };
         let m = self.clone();
-        let outcome = engine::run(cfg, client, cancel, move |p| m.on_progress(id, p)).await;
+        let (a, b) = (self.clone(), self.clone());
+        let session = engine::Session {
+            first,
+            check_overlap: d.check_overlap,
+            identity: d.identity.clone(),
+            local: Some({
+                let mut limits = self.inner.local_limits.lock().unwrap();
+                let local = SpeedLimit::new(self.get(id).ok_or("not_found")?.limit_kbps.saturating_mul(1024));
+                limits.insert(id, local.clone());
+                local
+            }),
+            auto: if settings.automatic_connections {
+                Some(Arc::new(move || {
+                    a.settings().limit() == 0
+                        && a.get(id).is_some_and(|d| d.limit_kbps == 0)
+                        && a.inner.tasks.lock().unwrap().len() == 1
+                }))
+            } else {
+                None
+            },
+            reduced: Some(Arc::new(move |n| {
+                let mut cache = b.inner.limits.lock().unwrap();
+                let cap = cache
+                    .get(&host)
+                    .filter(|v| v.0.elapsed().as_secs() < 86400)
+                    .map(|v| v.1)
+                    .unwrap_or(32)
+                    .min(n.max(1) as u32);
+                cache.insert(host.clone(), (Instant::now(), cap));
+                if cap == 1 {
+                    b.update(id, |d| d.single_server = true);
+                }
+            })),
+        };
+        let outcome = engine::transfer(cfg, client, cancel, move |p| m.on_progress(id, p), session).await;
         match outcome {
             Ok(Outcome::Completed) => {
                 let d = self.get_full(id).ok_or("kayıt bulunamadı")?;
@@ -652,9 +949,9 @@ impl Manager {
                 if target.exists() {
                     target = d.dir.join(util::unique_file_name(&d.dir, &d.file_name));
                 }
-                tokio::fs::rename(d.part_path(), &target).await.map_err(|e| format!("dosya taşınamadı: {e}"))?;
-                // Windows: tarayıcı indirmeleri gibi "internetten geldi" işareti koy (SmartScreen/Defender için).
-                crate::platform::mark_downloaded(&target, &d.url, d.referer.as_deref());
+                tokio::fs::rename(d.part_path(), &target)
+                    .await
+                    .map_err(|e| format!("dosya taşınamadı: {e}"))?;
                 let _ = std::fs::remove_dir(d.work_dir());
                 if let Some(expected) = d.checksum_expected.clone() {
                     self.update(id, |it| {
@@ -671,6 +968,9 @@ impl Manager {
                 Ok(Done::Completed(Some(target)))
             }
             Ok(Outcome::Stopped) => Ok(Done::Stopped),
+            Err(EngineError::Http(401 | 403 | 404 | 410)) if self.get(id).is_some_and(|d| d.received_bytes > 0) => {
+                Err("renew_link".into())
+            }
             Err(e) => Err(Fail::from_engine(e)),
         }
     }
@@ -679,7 +979,11 @@ impl Manager {
         let speed = {
             let mut samples = self.inner.samples.lock().unwrap();
             let now = Instant::now();
-            let s = samples.entry(id).or_insert(SpeedSample { at: now, bytes: p.received, speed: 0.0 });
+            let s = samples.entry(id).or_insert(SpeedSample {
+                at: now,
+                bytes: p.received,
+                speed: 0.0,
+            });
             let dt = now.duration_since(s.at).as_secs_f64();
             if dt >= 0.2 {
                 let inst = p.received.saturating_sub(s.bytes) as f64 / dt;
@@ -715,7 +1019,9 @@ impl Manager {
         let last = Mutex::new(Instant::now() - Duration::from_secs(1));
         let (m1, m2) = (self.clone(), self.clone());
         // Akış/medya adresinde (m3u8, mpd, 850x480.mp4) yt-dlp iyi bir başlık bulamaz: sayfa başlığını kullan.
-        let stream = regex::Regex::new(r"(?i)\.(m3u8|mpd|mp4|webm|mkv|mov|m4v)(\?|#|$)").unwrap().is_match(&d.url);
+        let stream = regex::Regex::new(r"(?i)\.(m3u8|mpd|mp4|webm|mkv|mov|m4v)(\?|#|$)")
+            .unwrap()
+            .is_match(&d.url);
         let name_stem = d.title_hint.clone().filter(|_| stream).map(|h| {
             let ext = if d.audio_only() { "mp3" } else { "mp4" };
             let unique = util::unique_file_name(&d.dir, &format!("{h}.{ext}"));
@@ -735,7 +1041,12 @@ impl Manager {
             referer: d.referer.clone(),
             cookie_file,
             ytdlp,
-            connections: 4,
+            connections: if settings.limit() > 0 || d.limit_kbps > 0 { 1 } else { 4 },
+            rate: [settings.limit() / settings.max_concurrent as u64, d.limit_kbps.saturating_mul(1024)]
+                .into_iter()
+                .filter(|n| *n > 0)
+                .min()
+                .unwrap_or(0),
         };
         let res = video::run(
             opts,
@@ -758,25 +1069,44 @@ impl Manager {
                 if let Some(title) = stage.strip_prefix("title:") {
                     let name = util::clean_video_name(&format!("{}.mp4", util::sanitize_title(title)));
                     let name = name.strip_suffix(".mp4").unwrap_or(&name).to_string();
-                    m2.update(id, |it| if it.title_hint.is_none() || it.file_name.is_empty() { it.file_name = name });
+                    m2.update(id, |it| {
+                        if it.title_hint.is_none() || it.file_name.is_empty() {
+                            it.file_name = name
+                        }
+                    });
                     return;
                 }
                 m2.update(id, |it| {
-                    it.state = if stage == "merging" || stage == "converting" || stage == "extracting_audio" { State::Processing } else { State::Downloading };
+                    it.state = if stage == "merging" || stage == "converting" || stage == "extracting_audio" {
+                        State::Processing
+                    } else {
+                        State::Downloading
+                    };
                     it.stage = Some(stage);
                 });
             },
         )
         .await
-        .map_err(|msg| Fail { transient: video::is_transient_error(&msg), msg })?;
+        .map_err(|msg| Fail {
+            transient: video::is_transient_error(&msg),
+            msg,
+        })?;
         match res {
             Some(path) => Ok(Done::Completed(Some(path))),
             None => Ok(Done::Stopped),
         }
     }
 
-    fn finish(&self, id: Uuid, result: Result<Done, Fail>, intent: u8) {
-        self.inner.tasks.lock().unwrap().remove(&id);
+    fn finish(&self, id: Uuid, result: Result<Done, Fail>, intent: Arc<AtomicU8>) {
+        let mut tasks = self.inner.tasks.lock().unwrap();
+        let intent = intent.load(Ordering::SeqCst);
+        let result = if intent != INTENT_NONE && result.is_err() {
+            Ok(Done::Stopped)
+        } else {
+            result
+        };
+        tasks.remove(&id);
+        self.inner.local_limits.lock().unwrap().remove(&id);
         self.inner.samples.lock().unwrap().remove(&id);
         match result {
             Ok(Done::Completed(path)) => {
@@ -805,6 +1135,9 @@ impl Manager {
                         }
                     }
                     d.state = State::Completed;
+                    if d.total_bytes < 0 {
+                        d.total_bytes = d.received_bytes as i64;
+                    }
                     d.received_bytes = d.total_bytes.max(0) as u64;
                     d.speed = 0.0;
                     d.segments.clear();
@@ -831,7 +1164,7 @@ impl Manager {
                 INTENT_REMOVE | INTENT_REMOVE_FILE => self.remove_now(id, intent == INTENT_REMOVE_FILE),
                 _ => {
                     self.update(id, |d| {
-                        d.state = State::Paused;
+                        d.state = if intent == REQUEUE { State::Queued } else { State::Paused };
                         d.speed = 0.0;
                     });
                 }
@@ -857,6 +1190,7 @@ impl Manager {
             }
         }
         self.save_now();
+        drop(tasks);
         self.schedule();
     }
 }
@@ -900,6 +1234,7 @@ impl Manager {
         let weak = Arc::downgrade(&self.inner);
         let tick = Duration::from_millis(self.tuning().tick_ms);
         self.inner.rt.spawn(async move {
+            let mut last_minute = 0;
             let mut last_wall = std::time::SystemTime::now();
             let mut last_mono = Instant::now();
             loop {
@@ -913,6 +1248,27 @@ impl Manager {
                 last_wall = wall;
                 last_mono = Instant::now();
                 let woke = wall_dt > mono_dt + Duration::from_secs(8);
+                let minute = util::now_secs() / 60;
+                if minute != last_minute && !m.inner.stopping.load(Ordering::SeqCst) {
+                    last_minute = minute;
+                    if let Some(timer) = m.settings().timer {
+                        let now = (minute * 60) as libc::time_t;
+                        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+                        if !unsafe { libc::localtime_r(&now, &mut tm) }.is_null() {
+                            let time = format!("{:02}:{:02}", tm.tm_hour, tm.tm_min);
+                            if let Some(start) = timer.action(tm.tm_wday as u8, &time) {
+                                for d in m.list().into_iter().filter(|d| timer.ids.is_empty() || timer.ids.contains(&d.id)) {
+                                    if start && d.state == State::Paused {
+                                        m.resume(d.id)
+                                    }
+                                    if !start && (d.kind == Kind::Video || d.supports_ranges || !d.state.is_active()) {
+                                        m.pause(d.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 m.retry_tick(woke).await;
             }
         });
@@ -960,7 +1316,7 @@ impl Manager {
     fn try_fallback(&self, id: Uuid) -> bool {
         let stream = regex::Regex::new(r"(?i)\.(m3u8|mpd)(\?|#|$)").unwrap();
         self.update(id, |d| {
-            if d.fallback_urls.is_empty() {
+            if (d.kind == Kind::File && d.received_bytes > 0) || d.fallback_urls.is_empty() {
                 return false;
             }
             let next = d.fallback_urls.remove(0);
@@ -969,7 +1325,11 @@ impl Manager {
                 d.cookie_header = None; // sayfa çerezleri başka bir sunucuya gönderilmesin
             }
             // Müzik isteği (MP3'e çevirme) her zaman yt-dlp üzerinden yapılır.
-            d.kind = if stream.is_match(&next) || d.audio_only() { Kind::Video } else { Kind::File };
+            d.kind = if stream.is_match(&next) || d.audio_only() {
+                Kind::Video
+            } else {
+                Kind::File
+            };
             d.url = next;
             d.checksum_expected = None; // özet sayfa adresindeki dosya içindi
             d.file_name.clear();
@@ -1001,8 +1361,13 @@ async fn hash_and_compare(path: PathBuf, expected: Option<String>) -> (Option<St
 /// Adresin sunucusuna TCP ile ulaşılabiliyor mu? (Ağın geri gelip gelmediğini anlamak için; üçüncü bir sunucuya gitmez.)
 async fn reachable(url: &str) -> bool {
     let Ok(u) = url::Url::parse(url) else { return false };
-    let (Some(host), Some(port)) = (u.host_str(), u.port_or_known_default()) else { return false };
-    matches!(tokio::time::timeout(Duration::from_secs(3), tokio::net::TcpStream::connect((host, port))).await, Ok(Ok(_)))
+    let (Some(host), Some(port)) = (u.host_str(), u.port_or_known_default()) else {
+        return false;
+    };
+    matches!(
+        tokio::time::timeout(Duration::from_secs(3), tokio::net::TcpStream::connect((host, port))).await,
+        Ok(Ok(_))
+    )
 }
 
 /// Dosya adının uzantısı (en çok 5 harf/rakam), küçük harfle.
@@ -1013,14 +1378,18 @@ fn ext_of(name: &str) -> Option<String> {
 
 /// Yarım/ara dosyaları ve boşalan çalışma klasörünü siler.
 fn cleanup_work(d: &Download) {
-    let _ = std::fs::remove_file(d.part_path());
+    if d.kind == Kind::File && d.state != State::Completed && (d.supports_ranges || d.received_bytes > 0 || d.total_bytes >= 0) {
+        let _ = std::fs::remove_file(d.part_path());
+    }
     let _ = std::fs::remove_dir_all(d.work_dir().join(d.id.to_string()));
     let _ = std::fs::remove_dir(d.work_dir()); // yalnızca boşsa silinir
 }
 
 /// yt-dlp'nin ürettiği adı okunur hale getirir (` [id]` sonekini atar, tam genişlikli karakterleri sadeleştirir).
 fn tidy_video_file(path: PathBuf) -> PathBuf {
-    let (Some(dir), Some(name)) = (path.parent(), path.file_name().map(|n| n.to_string_lossy().into_owned())) else { return path };
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name().map(|n| n.to_string_lossy().into_owned())) else {
+        return path;
+    };
     let clean = util::clean_video_name(&name);
     if clean == name {
         return path;
