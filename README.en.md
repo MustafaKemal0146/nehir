@@ -35,7 +35,7 @@ The extension captures browser downloads and sends them to Nehir for parallel tr
 | ⚡ **Multi-connection downloads** | Splits a file into 1–32 parts and downloads them in parallel. An idle connection splits the biggest remaining part and takes half of it, so speed does not drop at the end. |
 | ⏯️ **Pause and resume** | Survives closing the app or rebooting; it continues by itself where it stopped. |
 | 🛡️ **File verification** | If the site lists a SHA-256 (or SHA-512, SHA-1, MD5), the extension finds it on the page or in a `SHA256SUMS` file, and the file is verified automatically when it finishes. You can also paste one. |
-| 🔀 **Smart protocol** | Files download over many HTTP/1.1 connections; if the server limits connections, Nehir switches to HTTP/2 and continues over one connection. |
+| 🔀 **Smart protocol** | Files download over many HTTP/1.1 connections; if the server limits connections, Nehir switches to HTTP/2 and continues with a normal download. |
 | 💾 **Disk pre-allocation** | The file's space is reserved up front (`fallocate`): less fragmentation, and a full disk is reported at the start, not hours later. |
 | 🌐 **Network-loss tolerant** | When the connection drops, the download goes to "Waiting for network" and resumes by itself when the network is back or the computer wakes from sleep. |
 | 🧩 **Browser extension** | One extension for Chrome, Brave, Edge, Chromium, Vivaldi, Opera and Firefox. Captures browser downloads and forwards cookies and `Referer` (sites that need a login work). |
@@ -53,9 +53,9 @@ The extension captures browser downloads and sends them to Nehir for parallel tr
 
 ## Usage tests
 
-<p align="center"><img src="docs/screenshots/kullanim-testleri-en.svg" alt="Download speed on four servers: a 53 MB file took 8.3 seconds over one connection and 1.4 seconds with Nehir" width="900"></p>
+<p align="center"><img src="docs/screenshots/kullanim-testleri-en.svg" alt="Download speed on four servers: a 53 MB file took 8.3 seconds with a normal download and 1.4 seconds with Nehir" width="900"></p>
 
-The gain depends on the server. Where the server limits speed per connection, Nehir was 5 to 6 times faster. On a mirror where one connection was already fast there was no difference, and on Node.js and Google eight manual parts were slightly ahead. All three methods produced identical files.
+The gain depends on the server. Where the server limits speed per connection, Nehir was 5 to 6 times faster. On a Turkish mirror where a normal download was already fast there was no difference. Both methods produced identical files.
 
 ## Themes
 

@@ -53,9 +53,9 @@ Tarayıcı eklentisi indirmeyi yakalar ve paralel bağlantılarla indirmesi içi
 
 ## Kullanım testleri
 
-<p align="center"><img src="docs/screenshots/kullanim-testleri.svg" alt="Dört sunucuda indirme hızı: 53 MB'lık dosya tek bağlantıyla 8,3 saniyede, Nehir ile 1,4 saniyede indi" width="900"></p>
+<p align="center"><img src="docs/screenshots/kullanim-testleri.svg" alt="Dört sunucuda indirme hızı: 53 MB'lık dosya normal indirmeyle 8,3 saniyede, Nehir ile 1,4 saniyede indi" width="900"></p>
 
-Kazanç sunucuya bağlı. Bağlantı başına hızı sınırlayan sunucularda Nehir 5-6 kat hızlı indirdi. Tek bağlantının zaten hızlı olduğu aynada fark çıkmadı, Node.js ve Google'da elle 8 parça biraz öndeydi. Her dosyada üç yöntemin indirdiği içerik birebir aynıydı.
+Kazanç sunucuya bağlı. Bağlantı başına hızı sınırlayan sunucularda Nehir 5-6 kat hızlı indirdi. Normal indirmenin zaten hızlı olduğu Türkiye aynasında fark çıkmadı. Her dosyada iki yöntemin indirdiği içerik birebir aynıydı.
 
 ## Temalar
 
