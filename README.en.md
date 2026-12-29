@@ -53,9 +53,9 @@ The extension captures browser downloads and sends them to Nehir for parallel tr
 
 ## Usage tests
 
-<p align="center"><img src="docs/screenshots/kullanim-testleri-en.svg" alt="Download speed on four servers: a 53 MB file took 8.3 seconds with a normal download and 1.4 seconds with Nehir" width="900"></p>
+<p align="center"><img src="docs/screenshots/kullanim-testleri-en.svg" alt="Download time on four servers over a 700 Mbps line: a 53 MB file took 8.3 seconds with a normal download and 1.4 seconds with Nehir" width="900"></p>
 
-The gain depends on the server. Where the server limits speed per connection, Nehir was 5 to 6 times faster. On a Turkish mirror where a normal download was already fast there was no difference. Both methods produced identical files.
+Even on a fast line you wait when the server limits speed per connection. On such servers Nehir needed a fifth to a sixth of the time (3 seconds instead of 16.7). On a Turkish mirror where a normal download was already fast there was no real difference. Both methods produced identical files.
 
 ## Themes
 

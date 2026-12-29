@@ -1,20 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 640" width="900" height="640" font-family="Inter,Segoe UI,Helvetica,Arial,sans-serif">
 <rect width="900" height="640" rx="20" fill="#0f172a"/>
-<text x="40" y="48" fill="#94a3b8" font-size="18" font-weight="600">Usage tests</text>
-<text x="40" y="96" fill="#fff" font-size="40" font-weight="800">8.3 seconds → 1.4 seconds</text>
+<text x="40" y="48" fill="#94a3b8" font-size="18" font-weight="600">Usage tests · even on a 700 Mbps line</text>
+<text x="40" y="96" fill="#fff" font-size="40" font-weight="800">1.4 seconds instead of 8.3</text>
 <text x="40" y="126" fill="#cbd5e1" font-size="16">53 MB file: Nehir instead of a normal download (6× faster)</text>
 <rect x="40" y="150" width="14" height="14" rx="4" fill="#64748b"/><text x="62" y="162" fill="#cbd5e1" font-size="14">Normal download</text>
 <rect x="230" y="150" width="14" height="14" rx="4" fill="#1f5cff"/><text x="252" y="162" fill="#cbd5e1" font-size="14">Nehir</text>
 <text x="40" y="226" fill="#fff" font-size="17" font-weight="700">Node.js</text><text x="40" y="248" fill="#94a3b8" font-size="13">53 MB</text>
-<rect x="220" y="204" width="40" height="21" rx="5" fill="#64748b"/><text x="268" y="220" fill="#e2e8f0" font-size="14" font-weight="400">6.4</text>
-<rect x="220" y="234" width="235" height="21" rx="5" fill="#1f5cff"/><text x="463" y="250" fill="#e2e8f0" font-size="14" font-weight="700">37.7</text>
+<rect x="220" y="204" width="249" height="21" rx="5" fill="#64748b"/><text x="477" y="220" fill="#e2e8f0" font-size="14" font-weight="400">8.3 s</text>
+<rect x="220" y="234" width="42" height="21" rx="5" fill="#1f5cff"/><text x="270" y="250" fill="#e2e8f0" font-size="14" font-weight="700">1.4 s</text>
 <text x="40" y="328" fill="#fff" font-size="17" font-weight="700">Google</text><text x="40" y="350" fill="#94a3b8" font-size="13">74 MB</text>
-<rect x="220" y="306" width="27" height="21" rx="5" fill="#64748b"/><text x="255" y="322" fill="#e2e8f0" font-size="14" font-weight="400">4.4</text>
-<rect x="220" y="336" width="152" height="21" rx="5" fill="#1f5cff"/><text x="380" y="352" fill="#e2e8f0" font-size="14" font-weight="700">24.4</text>
+<rect x="220" y="306" width="501" height="21" rx="5" fill="#64748b"/><text x="729" y="322" fill="#e2e8f0" font-size="14" font-weight="400">16.7 s</text>
+<rect x="220" y="336" width="90" height="21" rx="5" fill="#1f5cff"/><text x="318" y="352" fill="#e2e8f0" font-size="14" font-weight="700">3.0 s</text>
 <text x="40" y="430" fill="#fff" font-size="17" font-weight="700">NVIDIA</text><text x="40" y="452" fill="#94a3b8" font-size="13">307 MB</text>
-<rect x="220" y="408" width="282" height="21" rx="5" fill="#64748b"/><text x="510" y="424" fill="#e2e8f0" font-size="14" font-weight="400">45.4 *</text>
-<rect x="220" y="438" width="551" height="21" rx="5" fill="#1f5cff"/><text x="779" y="454" fill="#e2e8f0" font-size="14" font-weight="700">88.5</text>
+<rect x="220" y="408" width="204" height="21" rx="5" fill="#64748b"/><text x="432" y="424" fill="#e2e8f0" font-size="14" font-weight="400">6.8 s *</text>
+<rect x="220" y="438" width="105" height="21" rx="5" fill="#1f5cff"/><text x="333" y="454" fill="#e2e8f0" font-size="14" font-weight="700">3.5 s</text>
 <text x="40" y="532" fill="#fff" font-size="17" font-weight="700">Turkish mirror</text><text x="40" y="554" fill="#94a3b8" font-size="13">92 MB</text>
-<rect x="220" y="510" width="222" height="21" rx="5" fill="#64748b"/><text x="450" y="526" fill="#e2e8f0" font-size="14" font-weight="400">35.7</text>
-<rect x="220" y="540" width="223" height="21" rx="5" fill="#1f5cff"/><text x="451" y="556" fill="#e2e8f0" font-size="14" font-weight="700">35.8</text>
-<text x="40" y="620" fill="#94a3b8" font-size="13">MB/s, higher is better. Normal: one connection. Measured 29 December 2026, about 700 Mbps wired line, 2 runs per method. * Best run.</text></svg>
+<rect x="220" y="510" width="84" height="21" rx="5" fill="#64748b"/><text x="312" y="526" fill="#e2e8f0" font-size="14" font-weight="400">2.8 s</text>
+<rect x="220" y="540" width="81" height="21" rx="5" fill="#1f5cff"/><text x="309" y="556" fill="#e2e8f0" font-size="14" font-weight="700">2.7 s</text>
+<text x="40" y="620" fill="#94a3b8" font-size="13">Download time, shorter is better. Normal: one connection. Measured 29 December 2026, wired line, 2 runs per method. * Best run.</text></svg>
