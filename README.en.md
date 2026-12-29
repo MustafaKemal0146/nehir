@@ -51,6 +51,12 @@ The extension captures browser downloads and sends them to Nehir for parallel tr
 | 🛜 **Network optimisation** | Inspects TCP/IP (BBR, buffers) and Wi-Fi driver settings; applies them with your approval and reverts in one click. [Details](#-network-optimisation) |
 | 🔒 **Secure bridge** | Only browser extensions can talk to the local bridge. [Details](#-security) |
 
+## Usage tests
+
+<p align="center"><img src="docs/screenshots/kullanim-testleri-en.svg" alt="Download speed on four servers: a 53 MB file took 8.3 seconds over one connection and 1.4 seconds with Nehir" width="900"></p>
+
+The gain depends on the server. Where the server limits speed per connection, Nehir was 5 to 6 times faster. On a mirror where one connection was already fast there was no difference, and on Node.js and Google eight manual parts were slightly ahead. All three methods produced identical files.
+
 ## Themes
 
 Choose **Settings → General → App theme**. Downloads continue while you switch themes.

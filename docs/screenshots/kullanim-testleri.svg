@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 640" width="900" height="640" font-family="Inter,Segoe UI,Helvetica,Arial,sans-serif">
+<rect width="900" height="640" rx="20" fill="#0f172a"/>
+<text x="40" y="48" fill="#94a3b8" font-size="18" font-weight="600">Kullanım testleri</text>
+<text x="40" y="96" fill="#fff" font-size="40" font-weight="800">8,3 saniye → 1,4 saniye</text>
+<text x="40" y="126" fill="#cbd5e1" font-size="16">53 MB’lık dosya: tek bağlantı yerine Nehir (6 kat hızlı)</text>
+<rect x="40" y="150" width="14" height="14" rx="4" fill="#64748b"/><text x="62" y="162" fill="#cbd5e1" font-size="14">Tek bağlantı</text>
+<rect x="230" y="150" width="14" height="14" rx="4" fill="#8fd3ff"/><text x="252" y="162" fill="#cbd5e1" font-size="14">Elle 8 parça</text>
+<rect x="420" y="150" width="14" height="14" rx="4" fill="#1f5cff"/><text x="442" y="162" fill="#cbd5e1" font-size="14">Nehir</text>
+<text x="40" y="226" fill="#fff" font-size="17" font-weight="700">Node.js</text><text x="40" y="248" fill="#94a3b8" font-size="13">53 MB</text>
+<rect x="220" y="196" width="40" height="21" rx="5" fill="#64748b"/><text x="268" y="212" fill="#e2e8f0" font-size="14" font-weight="400">6,4</text>
+<rect x="220" y="223" width="270" height="21" rx="5" fill="#8fd3ff"/><text x="498" y="239" fill="#e2e8f0" font-size="14" font-weight="400">43,4</text>
+<rect x="220" y="250" width="235" height="21" rx="5" fill="#1f5cff"/><text x="463" y="266" fill="#e2e8f0" font-size="14" font-weight="700">37,7</text>
+<text x="40" y="328" fill="#fff" font-size="17" font-weight="700">Google</text><text x="40" y="350" fill="#94a3b8" font-size="13">74 MB</text>
+<rect x="220" y="298" width="27" height="21" rx="5" fill="#64748b"/><text x="255" y="314" fill="#e2e8f0" font-size="14" font-weight="400">4,4</text>
+<rect x="220" y="325" width="166" height="21" rx="5" fill="#8fd3ff"/><text x="394" y="341" fill="#e2e8f0" font-size="14" font-weight="400">26,7</text>
+<rect x="220" y="352" width="152" height="21" rx="5" fill="#1f5cff"/><text x="380" y="368" fill="#e2e8f0" font-size="14" font-weight="700">24,4</text>
+<text x="40" y="430" fill="#fff" font-size="17" font-weight="700">NVIDIA</text><text x="40" y="452" fill="#94a3b8" font-size="13">307 MB</text>
+<rect x="220" y="400" width="282" height="21" rx="5" fill="#64748b"/><text x="510" y="416" fill="#e2e8f0" font-size="14" font-weight="400">45,4 *</text>
+<rect x="220" y="427" width="388" height="21" rx="5" fill="#8fd3ff"/><text x="616" y="443" fill="#e2e8f0" font-size="14" font-weight="400">62,3</text>
+<rect x="220" y="454" width="551" height="21" rx="5" fill="#1f5cff"/><text x="779" y="470" fill="#e2e8f0" font-size="14" font-weight="700">88,5</text>
+<text x="40" y="532" fill="#fff" font-size="17" font-weight="700">Türkiye aynası</text><text x="40" y="554" fill="#94a3b8" font-size="13">92 MB</text>
+<rect x="220" y="502" width="222" height="21" rx="5" fill="#64748b"/><text x="450" y="518" fill="#e2e8f0" font-size="14" font-weight="400">35,7</text>
+<rect x="220" y="529" width="264" height="21" rx="5" fill="#8fd3ff"/><text x="492" y="545" fill="#e2e8f0" font-size="14" font-weight="400">42,5</text>
+<rect x="220" y="556" width="223" height="21" rx="5" fill="#1f5cff"/><text x="451" y="572" fill="#e2e8f0" font-size="14" font-weight="700">35,8</text>
+<text x="40" y="620" fill="#94a3b8" font-size="13">MB/s, yüksek olan iyi. Ölçüm: 29 Aralık 2026, yaklaşık 700 Mbps kablolu hat, her yöntem 2 kez. * En iyi ölçüm.</text></svg>

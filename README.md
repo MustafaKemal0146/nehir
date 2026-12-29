@@ -51,6 +51,12 @@ Tarayıcı eklentisi indirmeyi yakalar ve paralel bağlantılarla indirmesi içi
 | 🛜 **Ağ optimizasyonu** | TCP/IP (BBR, tamponlar) ve Wi-Fi sürücüsü ayarlarını inceler; onayınla uygular, tek tıkla geri alır. [Ayrıntı](#-ağ-optimizasyonu) |
 | 🔒 **Güvenli köprü** | Eklenti ile uygulama arasındaki yerel köprüye yalnızca tarayıcı eklentileri erişebilir. [Ayrıntı](#-güvenlik) |
 
+## Kullanım testleri
+
+<p align="center"><img src="docs/screenshots/kullanim-testleri.svg" alt="Dört sunucuda indirme hızı: 53 MB'lık dosya tek bağlantıyla 8,3 saniyede, Nehir ile 1,4 saniyede indi" width="900"></p>
+
+Kazanç sunucuya bağlı. Bağlantı başına hızı sınırlayan sunucularda Nehir 5-6 kat hızlı indirdi. Tek bağlantının zaten hızlı olduğu aynada fark çıkmadı, Node.js ve Google'da elle 8 parça biraz öndeydi. Her dosyada üç yöntemin indirdiği içerik birebir aynıydı.
+
 ## Temalar
 
 **Ayarlar → Genel → Uygulama teması** yolundan görünümü değiştir. Tema geçişi sırasında indirmeler sürer.
