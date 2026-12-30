@@ -17,7 +17,9 @@ let tab = null;
 let online = false;
 
 function applyLabels() {
-  for (const key of ["linksTitle","selectAll","sendLinks"]) $(key).textContent = t(key);
+  for (const key of ["linksTitle","selectAll","sendLinks","imagesTitle","imgSelectAll","sendImages"]) $(key).textContent = t(key);
+  $('imgMinAll').textContent = t('minResAll');
+  $('imgFmtAll').textContent = t('imgFormatAll');
   $("query").placeholder = t("query");
   $('chipText').textContent = t(online ? 'statusOnline' : 'statusOffline');
   $('offlineText').textContent = t('statusOffline');
@@ -173,5 +175,48 @@ $('batch').ontoggle = async () => {
       $('sendLinks').textContent = t('sendLinks')+' · '+done+'/'+selected.length;
     }
     $('sendLinks').disabled = false;
+  };
+};
+
+$('imgBatch').ontoggle = async () => {
+  if (!$('imgBatch').open || !tab || $('imagesGrid').childElementCount) return;
+  let imgs;
+  try { imgs = await api.tabs.sendMessage(tab.id, { type: 'pageImages' }, { frameId: 0 }); } catch {}
+  if (!imgs?.length) { $('imagesGrid').textContent = t('emptyImages'); return; }
+  const cards = imgs.map((im) => {
+    const card = el('label', 'img-card');
+    const box = el('input'); box.type = 'checkbox';
+    const pic = el('img'); pic.src = im.fallbackUrl || im.url; pic.loading = 'lazy'; pic.alt = im.alt || '';
+    pic.onerror = () => { if (pic.src !== im.url) pic.src = im.url; };
+    const dims = im.width && im.height ? `${im.width}×${im.height}` : (im.format || '').toUpperCase();
+    const meta = el('small', null, dims || 'IMG');
+    card.title = im.url;
+    card.append(box, pic, meta);
+    $('imagesGrid').append(card);
+    return { card, box, im };
+  });
+  const applyFilter = () => {
+    const minW = Number($('imgMinW').value) || 0;
+    const fmt = $('imgFmt').value;
+    $('imgAll').checked = false;
+    for (const c of cards) {
+      const okW = minW === 0 || (c.im.width >= minW);
+      const okF = !fmt || (c.im.format === fmt);
+      c.card.hidden = !(okW && okF);
+    }
+  };
+  $('imgMinW').onchange = applyFilter;
+  $('imgFmt').onchange = applyFilter;
+  $('imgAll').onchange = () => { for (const c of cards) if (!c.card.hidden) c.box.checked = $('imgAll').checked; };
+  $('sendImages').onclick = async () => {
+    const selected = cards.filter((c) => !c.card.hidden && c.box.checked);
+    $('sendImages').disabled = true;
+    let done = 0;
+    for (const c of selected) {
+      const result = await send({ type: 'download', url: c.im.url, kind: 'file', referer: tab.url, tabId: tab.id });
+      if (result?.ok) { done++; c.box.checked = false; }
+      $('sendImages').textContent = t('sendImages') + ' · ' + done + '/' + selected.length;
+    }
+    $('sendImages').disabled = false;
   };
 };

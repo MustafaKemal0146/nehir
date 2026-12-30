@@ -12,7 +12,7 @@ if [[ ${1:-} == --arch-only ]]; then exit 0; fi
 # In-app updates of per-user installs (~/.local/opt) replace these files.
 if [[ -d extension/dist/chrome ]]; then
   local=$(mktemp -d)
-  install -m755 "${REL:-target/release}/nehir" "${REL:-target/release}/nehir-native-host" "$local/"
+  install -m755 "${REL:-target/release}/nehir" "${REL:-target/release}/nehir-native-host" "${REL:-target/release}/nehir-mcp" "$local/"
   install -m644 assets/nehir-256.png "$local/nehir.png"
   mkdir -p "$local/extension/dist"
   cp -a extension/dist/chrome "$local/extension/dist/"

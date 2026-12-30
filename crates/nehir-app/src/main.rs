@@ -716,7 +716,34 @@ fn set_limit(state: State<AppState>, id: String, kbps: u64) -> Res<()> {
     Ok(())
 }
 
+fn maybe_exec_mcp() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() != Some(std::ffi::OsStr::new("mcp")) {
+        return;
+    }
+    let bin = nehir_core::mcp_cfg::locate_nehir_mcp_binary();
+    let rest: Vec<std::ffi::OsString> = args.collect();
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let err = std::process::Command::new(&bin).args(&rest).exec();
+        eprintln!("nehir-mcp çalıştırılamadı ({}): {err}", bin.display());
+        std::process::exit(127);
+    }
+    #[cfg(not(unix))]
+    {
+        match std::process::Command::new(&bin).args(&rest).status() {
+            Ok(st) => std::process::exit(st.code().unwrap_or(1)),
+            Err(err) => {
+                eprintln!("nehir-mcp çalıştırılamadı ({}): {err}", bin.display());
+                std::process::exit(127);
+            }
+        }
+    }
+}
+
 fn main() {
+    maybe_exec_mcp();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
@@ -824,6 +851,15 @@ fn main() {
             set_after_all,
             answer_after_all,
             open_extension_folder,
+            list_agent_downloads,
+            clear_agent_downloads,
+            open_agent_file,
+            open_agent_folder,
+            mcp_status,
+            mcp_install,
+            mcp_uninstall,
+            mcp_print_config,
+            scan_page_images,
         ])
         .run(tauri::generate_context!())
         .expect("Nehir başlatılamadı");
@@ -870,6 +906,103 @@ async fn scan_site(state: State<'_, Scan>, url: String, depth: u8, types: String
     };
     *state.0.lock().unwrap() = None;
     result
+}
+
+#[tauri::command]
+fn list_agent_downloads(limit: Option<usize>, offset: Option<usize>) -> Res<Vec<nehir_core::agent_store::AgentDownloadRecord>> {
+    let store = nehir_core::agent_store::AgentStore::new(Paths::default_dirs());
+    store.list_history(limit.unwrap_or(100), offset.unwrap_or(0), None, None).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn clear_agent_downloads() -> Res<()> {
+    let store = nehir_core::agent_store::AgentStore::new(Paths::default_dirs());
+    store.clear_history().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_agent_file(path: String) -> Res<()> {
+    let p = PathBuf::from(path);
+    let store = nehir_core::agent_store::AgentStore::new(Paths::default_dirs());
+    if !store.contains_output_path(&p) {
+        return Err("dosya ajan geçmişinde bulunamadı".into());
+    }
+    open_path(&p)
+}
+
+#[tauri::command]
+fn open_agent_folder(path: String) -> Res<()> {
+    let p = PathBuf::from(path);
+    let store = nehir_core::agent_store::AgentStore::new(Paths::default_dirs());
+    if !store.contains_output_path(&p) {
+        return Err("dosya ajan geçmişinde bulunamadı".into());
+    }
+    if p.exists() {
+        nehir_core::platform::reveal_path(&p)
+    } else {
+        open_path(p.parent().unwrap_or(&p))
+    }
+}
+
+#[tauri::command]
+fn mcp_status(state: State<AppState>) -> nehir_core::mcp_cfg::DoctorReport {
+    let paths = Paths::default_dirs();
+    let settings = state.downloads.settings();
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    nehir_core::mcp_cfg::doctor(&paths, &settings, &home)
+}
+
+#[tauri::command]
+fn mcp_install(target: String) -> Res<nehir_core::mcp_cfg::InstallResult> {
+    let t = nehir_core::mcp_cfg::AgentTarget::parse(&target).ok_or("geçersiz ajan")?;
+    let home = dirs::home_dir().ok_or("ev dizini bulunamadı")?;
+    let cmd = nehir_core::mcp_cfg::locate_nehir_mcp_binary().to_string_lossy().into_owned();
+    let r = nehir_core::mcp_cfg::install_agent(t, &home, nehir_core::mcp_cfg::Scope::User, None, &cmd, &[], true);
+    if r.ok { Ok(r) } else { Err(r.message.unwrap_or_else(|| "kurulum başarısız".into())) }
+}
+
+#[tauri::command]
+fn mcp_uninstall(target: String) -> Res<nehir_core::mcp_cfg::InstallResult> {
+    let t = nehir_core::mcp_cfg::AgentTarget::parse(&target).ok_or("geçersiz ajan")?;
+    let home = dirs::home_dir().ok_or("ev dizini bulunamadı")?;
+    let r = nehir_core::mcp_cfg::uninstall_agent(t, &home, nehir_core::mcp_cfg::Scope::User, None, true);
+    if r.ok { Ok(r) } else { Err(r.message.unwrap_or_else(|| "kaldırma başarısız".into())) }
+}
+
+#[tauri::command]
+fn mcp_print_config(format: String) -> String {
+    let cmd = nehir_core::mcp_cfg::locate_nehir_mcp_binary().to_string_lossy().into_owned();
+    nehir_core::mcp_cfg::print_config(&format, &cmd, &[])
+}
+
+#[tauri::command]
+async fn scan_page_images(
+    url: String,
+    min_width: Option<u32>,
+    min_height: Option<u32>,
+    formats: Vec<String>,
+) -> Res<Vec<nehir_core::images::DiscoveredImage>> {
+    nehir_core::security::validate_public_url(&url, false).await.map_err(|e| e.to_string())?;
+    let client = nehir_core::security::build_strict_no_redirect_client();
+    let (final_url, html) = nehir_core::images::fetch_page_html(&client, &url, false).await.map_err(|e| e.to_string())?;
+    let extract = nehir_core::images::extract_images_from_html(&final_url, &html);
+    let mut probed = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for img in extract.images {
+        let k = nehir_core::images::canonical_image_key(&img.url);
+        if !seen.insert(k) { continue; }
+        if probed.len() < 40 {
+            probed.push(nehir_core::images::resolve_best_image(&client, img, false, true).await);
+        }
+    }
+    let filter = nehir_core::images::ImageFilter {
+        min_width,
+        min_height,
+        formats,
+        dedupe: true,
+        ..Default::default()
+    };
+    Ok(nehir_core::images::filter_and_dedupe(probed, &filter))
 }
 
 #[tokio::test]

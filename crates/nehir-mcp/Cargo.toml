@@ -1,0 +1,31 @@
+[package]
+name = "nehir-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Nehir MCP Server — headless media collector, image downloader, screenshot & FFmpeg toolkit for AI agents"
+
+[[bin]]
+name = "nehir-mcp"
+path = "src/main.rs"
+
+[dependencies]
+nehir-core = { path = "../nehir-core" }
+rmcp = { version = "3.17", default-features = false, features = ["server", "macros", "transport-io", "transport-streamable-http-server"] }
+schemars = "1"
+clap = { version = "4", features = ["derive"] }
+axum = "0.7"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "io-std", "net"] }
+tokio-util = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+dirs = "5"
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+image = { version = "0.25", default-features = false, features = ["png"] }

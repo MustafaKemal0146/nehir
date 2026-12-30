@@ -6,6 +6,7 @@
 
   const TR = {
     linksTitle:"Sayfadaki bağlantıları indir", query:"Ada veya adrese göre süz", type:"Tüm türler", selectAll:"Görünenleri seç", sendLinks:"Seçilenleri gönder", emptyLinks:"Bağlantı bulunamadı",
+    imagesTitle:"Sayfadaki görselleri indir", minResAll:"Tüm boyutlar", imgFormatAll:"Tüm formatlar", imgSelectAll:"Görünen görselleri seç", sendImages:"Seçilen görselleri gönder", emptyImages:"Görsel bulunamadı", menuImage:"Görseli Nehir ile indir (orijinal)", menuPageImages:"Sayfadaki görselleri Nehir ile topla",
     statusOnline: 'Bağlı', statusOffline: 'Nehir çalışmıyor',
     launch: 'Nehir’i başlat', launchFailed: 'Uygulama başlatılamadı. Nehir kurulu mu?',
     pageVideo: 'Videoyu indir', pageAudio: 'MP3 indir', pageNotSupported: 'Bu sayfa desteklenmiyor',
@@ -24,6 +25,7 @@
   };
   const EN = {
     linksTitle:"Download page links", query:"Filter by name or URL", type:"All types", selectAll:"Select visible", sendLinks:"Send selected", emptyLinks:"No links found",
+    imagesTitle:"Download page images", minResAll:"All sizes", imgFormatAll:"All formats", imgSelectAll:"Select visible images", sendImages:"Send selected images", emptyImages:"No images found", menuImage:"Download image with Nehir (original)", menuPageImages:"Collect page images with Nehir",
     statusOnline: 'Connected', statusOffline: 'Nehir is not running',
     launch: 'Start Nehir', launchFailed: 'Could not start the app. Is Nehir installed?',
     pageVideo: 'Download video', pageAudio: 'Download MP3', pageNotSupported: 'This page is not supported',

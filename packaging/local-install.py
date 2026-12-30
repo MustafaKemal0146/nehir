@@ -38,7 +38,7 @@ def install(archive):
                 raise ValueError(name)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
-        for name in ["nehir", "nehir-native-host"]:
+        for name in ["nehir", "nehir-native-host", "nehir-mcp"]:
             binary = payload / name
             binary.chmod(0o755)
             libs = subprocess.check_output(["ldd", binary], env=dict(os.environ, LC_ALL="C"), text=True)

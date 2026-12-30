@@ -11,12 +11,13 @@ FIREFOX_ID="nehir@nehir.app"
 OUT="$ROOT/dist"
 PKG="$OUT/deb-stage"
 
-for f in "$REL/nehir" "$REL/nehir-native-host" "$ROOT/extension/dist/chrome/manifest.json"; do
+for f in "$REL/nehir" "$REL/nehir-native-host" "$REL/nehir-mcp" "$ROOT/extension/dist/chrome/manifest.json"; do
   [ -e "$f" ] || { echo "eksik: $f (önce derleyin)" >&2; exit 1; }
 done
 
 rm -rf "$PKG"; mkdir -p "$OUT"
 install -Dm755 "$REL/nehir"              "$PKG/usr/bin/nehir"
+install -Dm755 "$REL/nehir-mcp"          "$PKG/usr/bin/nehir-mcp"
 install -Dm755 "$REL/nehir-native-host"  "$PKG/usr/lib/nehir/nehir-native-host"
 install -Dm755 "$ROOT/packaging/nehir-nettune" "$PKG/usr/lib/nehir/nehir-nettune"
 install -Dm755 "$ROOT/packaging/nehir-update" "$PKG/usr/lib/nehir/nehir-update"

@@ -16,7 +16,7 @@ It captures downloads and videos from your browser, fetches them over up to 32 p
 [![Rust](https://img.shields.io/badge/Rust-%23000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8DB?style=for-the-badge&logo=tauri&logoColor=white)](https://tauri.app)
 
-[**Download**](https://github.com/MustafaKemal0146/nehir/releases/latest) · [Installation](#-installation) · [Usage](#-usage) · [Architecture](docs/ARCHITECTURE.md) · [Türkçe](README.md)
+[**Download**](https://github.com/MustafaKemal0146/nehir/releases/latest) · [Installation](#-installation) · [Usage](#-usage) · [MCP / AI Agents](docs/MCP.md) · [Architecture](docs/ARCHITECTURE.md) · [Türkçe](README.md)
 
 <br>
 
@@ -50,6 +50,8 @@ The extension captures browser downloads and sends them to Nehir for parallel tr
 | 🌍 **Turkish and English** | The language follows your computer's language automatically. |
 | 🛜 **Network optimisation** | Inspects TCP/IP (BBR, buffers) and Wi-Fi driver settings; applies them with your approval and reverts in one click. [Details](#-network-optimisation) |
 | 🔒 **Secure bridge** | Only browser extensions can talk to the local bridge. [Details](#-security) |
+| 🖼️ **Image downloader** | Discovers PNG, JPEG, WebP, AVIF, SVG, and GIF images on webpages with natural resolution checks and high-res URL upgrades from both the browser extension and desktop UI. |
+| 🤖 **Nehir MCP Server** | Headless `nehir-mcp` server for Claude Code, OpenAI Codex CLI, Google Antigravity (`agy`), and Gemini CLI (20 tools, storyboards, subtitles, Chromium screenshots, attribution manifests). [Guide](docs/MCP.md) · [Skill](skills/nehir/SKILL.md) |
 
 ## Usage tests
 

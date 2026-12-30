@@ -6,14 +6,92 @@
   window.__nehirContent = true;
 
   const api = globalThis.browser ?? globalThis.chrome;
-  api.runtime.onMessage.addListener((msg, sender, respond) => {
-    if (msg.type !== "pageLinks" || sender.id !== api.runtime.id) return;
-    const links = new Map();
-    for (const a of document.links) {
-      if (/^https?:$/i.test(a.protocol) && a.href.length <= 8192) links.set(a.href, (a.textContent || "").trim().slice(0, 120));
-      if (links.size === 500) break;
+  function bestFromSrcset(srcset) {
+    let bestUrl = '', bestW = -1;
+    for (const part of String(srcset || '').split(',')) {
+      const toks = part.trim().split(/\s+/);
+      if (!toks[0]) continue;
+      let w = 1;
+      const d = toks[1] || '';
+      if (/^\d+w$/i.test(d)) w = parseInt(d, 10);
+      else if (/^[\d.]+x$/i.test(d)) w = parseFloat(d) * 1000;
+      if (w > bestW) { bestW = w; bestUrl = toks[0]; }
     }
-    respond([...links]);
+    return bestUrl;
+  }
+  function highResGuess(raw) {
+    try {
+      const u = new URL(raw, location.href);
+      if (u.pathname === '/_next/image' && u.searchParams.get('url')) {
+        return new URL(u.searchParams.get('url'), location.href).href;
+      }
+      if (u.hostname === 'pbs.twimg.com') {
+        u.searchParams.set('name', 'orig');
+        return u.href;
+      }
+      const wp = u.pathname.replace(/-\d{2,5}x\d{2,5}(\.[a-z0-9]{3,5})$/i, '$1');
+      if (wp !== u.pathname) { u.pathname = wp; return u.href; }
+      const wiki = u.pathname.replace(/^(\/.*?)\/thumb\/(.+)\/\d+px-[^/]+$/, '$1/$2');
+      if (wiki !== u.pathname) { u.pathname = wiki; u.search = ''; return u.href; }
+      return u.href;
+    } catch { return raw; }
+  }
+  function imgExt(url) {
+    try {
+      const p = new URL(url, location.href).pathname;
+      const m = p.match(/\.(png|jpe?g|webp|avif|svg|gif)$/i);
+      if (!m) return '';
+      const e = m[1].toLowerCase();
+      return e === 'jpg' ? 'jpeg' : e;
+    } catch { return ''; }
+  }
+  function collectPageImages() {
+    const map = new Map();
+    const add = (raw, w, h, alt) => {
+      let url;
+      try { url = new URL(raw, location.href).href; } catch { return; }
+      if (!/^https?:/i.test(url)) return;
+      const hi = highResGuess(url);
+      const area = (w || 0) * (h || 0);
+      const prev = map.get(hi) || map.get(url);
+      if (prev && prev.area >= area) return;
+      const entry = { url: hi, fallbackUrl: url, width: w || 0, height: h || 0, area, format: imgExt(hi) || imgExt(url), alt: String(alt || '').trim().slice(0, 80) };
+      map.set(hi, entry);
+    };
+    document.querySelectorAll('picture source[srcset]').forEach((s) => {
+      const best = bestFromSrcset(s.srcset);
+      if (best) add(best, 0, 0, '');
+    });
+    document.querySelectorAll('img').forEach((img) => {
+      const best = bestFromSrcset(img.getAttribute('srcset') || img.getAttribute('data-srcset'))
+        || img.getAttribute('data-original') || img.getAttribute('data-lazy-src') || img.getAttribute('data-src')
+        || img.currentSrc || img.src;
+      if (best) add(best, img.naturalWidth, img.naturalHeight, img.alt);
+    });
+    document.querySelectorAll('meta[property="og:image"], meta[name="twitter:image"]').forEach((m) => {
+      if (m.content) add(m.content, 0, 0, 'meta');
+    });
+    document.querySelectorAll('[style*="background"]').forEach((el) => {
+      const m = /url\(\s*['"]?([^'")\s]+)['"]?\s*\)/i.exec(el.getAttribute('style') || '');
+      if (m) add(m[1], 0, 0, '');
+    });
+    document.querySelectorAll('a[href]').forEach((a) => {
+      if (imgExt(a.href)) add(a.href, 0, 0, a.textContent || '');
+    });
+    return [...map.values()].sort((a, b) => b.area - a.area).slice(0, 300);
+  }
+  api.runtime.onMessage.addListener((msg, sender, respond) => {
+    if (sender.id !== api.runtime.id) return;
+    if (msg.type === "pageLinks") {
+      const links = new Map();
+      for (const a of document.links) {
+        if (/^https?:$/i.test(a.protocol) && a.href.length <= 8192) links.set(a.href, (a.textContent || "").trim().slice(0, 120));
+        if (links.size === 500) break;
+      }
+      respond([...links]);
+    } else if (msg.type === "pageImages") {
+      respond(collectPageImages());
+    }
   });
   const I = globalThis.NehirI18n;
   const send = (msg) => { try { return api.runtime.sendMessage(msg); } catch { return Promise.resolve(null); } };

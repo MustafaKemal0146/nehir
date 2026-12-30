@@ -66,3 +66,13 @@ button.link:hover { text-decoration:underline; }
 #batch input, #batch select { margin: 8px 4px 6px 0; }
 #links { max-height: 180px; overflow: auto; margin-bottom: 6px; }
 #links label:not([hidden]) { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+#imgBatch { margin: 12px; }
+#imgBatch summary { cursor: pointer; font-weight: 600; }
+.img-filters { display: flex; gap: 6px; margin: 8px 0 6px; }
+.img-filters select { flex: 1; font: inherit; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 7px; padding: 4px 6px; }
+.img-all { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 12px; }
+.img-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-height: 220px; overflow-y: auto; margin-bottom: 8px; }
+.img-card { position: relative; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--card); cursor: pointer; display: flex; flex-direction: column; }
+.img-card input { position: absolute; top: 4px; left: 4px; z-index: 2; margin: 0; }
+.img-card img { width: 100%; height: 64px; object-fit: cover; display: block; background: var(--card2); }
+.img-card small { font-size: 9.5px; color: var(--muted); padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }

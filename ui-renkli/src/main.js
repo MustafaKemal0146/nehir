@@ -5,6 +5,7 @@ import { icon, hydrateIcons } from './icons.js';
 import { Stream } from './wave.js';
 import { store, animOn, setAnim, $, h, ico, toast, toastError, guard, ask, check, text, fmtSize, fmtSpeed, fmtEta, fmtDate } from './ui.js';
 import { openAdd, openRenew, openScan, openTimer, openSettings, openUpdate, openNet, openBrowser, openCountdown, openAbout, openWizard, installYtdlp, connected } from './dialogs.js';
+import { openAgentDownloads, openImageCollector } from '../../ui/src/mcp-ui.js';
 
 // ---------- Durum ----------
 const downloads = new Map(), rows = new Map(), sel = new Set();
@@ -80,7 +81,8 @@ function openMenu(items, x, y, btn) {
 }
 const dropdown = (b, items) => { b.onclick = (e) => { e.stopPropagation(); const r = b.getBoundingClientRect(); menuBtn === b ? closeMenu() : openMenu(items(), r.left, r.bottom + 6, b); }; };
 const afterItems = () => [{ head: t('after.title') }, ...[['none', 'x'], ['sleep', 'moon'], ['shutdown', 'power'], ['quit', 'exit']].map(([a, ic]) => ({ icon: ic, label: t('after.' + a), on: afterAction === a, fn: guard(async () => { afterAction = await api.setAfterAll(a); paintHero(); }) })), { hint: t('after.hint') }];
-const moreItems = () => [{ icon: 'scan', label: t('scan'), fn: openScan }, { icon: 'clock', label: t('timer'), fn: guard(() => openTimer(downloads)) }, null,
+const moreItems = () => [{ icon: 'image', label: tr() ? 'Görsel Topla' : 'Collect Images', fn: () => openImageCollector(api, tr() ? 'tr' : 'en', toast) }, { icon: 'plug', label: tr() ? 'Ajan İndirmeleri' : 'Agent Downloads', fn: () => openAgentDownloads(api, tr() ? 'tr' : 'en') }, null,
+  { icon: 'scan', label: t('scan'), fn: openScan }, { icon: 'clock', label: t('timer'), fn: guard(() => openTimer(downloads)) }, null,
   { icon: 'net', label: t('net.title'), fn: openNet }, { icon: 'plug', label: t('browser.title'), fn: openBrowser }, { icon: 'drop', label: t('settings.wizard'), fn: guard(openWizard) }, null,
   { icon: 'sliders', label: t('set.anim'), on: animOn(), fn: () => setAnim(!animOn()) }, null,
   { icon: 'arrow', label: t('m.update'), fn: () => openUpdate(true) }, { icon: 'alert', label: t('m.about'), fn: openAbout }];

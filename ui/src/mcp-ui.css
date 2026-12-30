@@ -1,0 +1,24 @@
+/* Shared styles for Agent Downloads, MCP Settings, and Image Collector dialogs */
+.nehir-mcp-list { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto; }
+.nehir-mcp-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid rgba(128,128,128,.28); border-radius: 10px; background: rgba(128,128,128,.06); }
+.nehir-mcp-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.nehir-mcp-row strong { flex: 1; min-width: 140px; }
+.nehir-mcp-badge { font-size: 11px; padding: 2px 8px; border-radius: 99px; font-weight: 600; background: rgba(31,111,235,.16); color: #3b82f6; }
+.nehir-mcp-badge.ok { background: rgba(46,160,67,.18); color: #2ea043; }
+.nehir-mcp-badge.bad { background: rgba(229,72,77,.18); color: #e5484d; }
+.nehir-mcp-badge.muted { background: rgba(128,128,128,.16); color: inherit; opacity: .8; }
+.nehir-mcp-meta { font-size: 12px; opacity: .78; word-break: break-all; }
+.nehir-mcp-pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,.18); overflow-x: auto; max-height: 150px; margin: 4px 0; white-space: pre-wrap; }
+.nehir-mcp-dirs { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
+.nehir-mcp-dir { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 7px; border: 1px solid rgba(128,128,128,.25); font-size: 12px; }
+.nehir-mcp-dir code { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nehir-img-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; max-height: 320px; overflow-y: auto; margin-top: 8px; }
+.nehir-img-card { position: relative; border: 1px solid rgba(128,128,128,.28); border-radius: 8px; overflow: hidden; cursor: pointer; display: flex; flex-direction: column; background: rgba(128,128,128,.06); }
+.nehir-img-card input { position: absolute; top: 6px; left: 6px; z-index: 2; }
+.nehir-img-card img { width: 100%; height: 92px; object-fit: cover; display: block; background: rgba(0,0,0,.15); }
+.nehir-img-card span { font-size: 11px; padding: 4px 6px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
+.nehir-mcp-filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+.nehir-mcp-btn { font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 7px; border: 1px solid rgba(128,128,128,.35); background: transparent; color: inherit; cursor: pointer; }
+.nehir-mcp-btn:hover { border-color: #3b82f6; }
+.nehir-mcp-btn.primary { background: #1f6feb; color: #fff; border-color: transparent; }
+.nehir-mcp-btn:disabled { opacity: .5; cursor: default; }

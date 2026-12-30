@@ -16,7 +16,7 @@ Tarayıcıdaki indirmeleri ve videoları yakalar, 32'ye kadar paralel bağlantı
 [![Rust](https://img.shields.io/badge/Rust-%23000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8DB?style=for-the-badge&logo=tauri&logoColor=white)](https://tauri.app)
 
-[**İndir**](https://github.com/MustafaKemal0146/nehir/releases/latest) · [Kurulum](#-kurulum) · [Nasıl kullanılır](#-nasıl-kullanılır) · [Mimari](docs/ARCHITECTURE.md) · [English](README.en.md)
+[**İndir**](https://github.com/MustafaKemal0146/nehir/releases/latest) · [Kurulum](#-kurulum) · [Nasıl kullanılır](#-nasıl-kullanılır) · [MCP / Yapay Zekâ](docs/MCP.tr.md) · [Mimari](docs/ARCHITECTURE.md) · [English](README.en.md)
 
 <br>
 
@@ -50,6 +50,8 @@ Tarayıcı eklentisi indirmeyi yakalar ve paralel bağlantılarla indirmesi içi
 | 🌍 **Türkçe ve İngilizce** | Dil bilgisayarının diline göre otomatik seçilir. |
 | 🛜 **Ağ optimizasyonu** | TCP/IP (BBR, tamponlar) ve Wi-Fi sürücüsü ayarlarını inceler; onayınla uygular, tek tıkla geri alır. [Ayrıntı](#-ağ-optimizasyonu) |
 | 🔒 **Güvenli köprü** | Eklenti ile uygulama arasındaki yerel köprüye yalnızca tarayıcı eklentileri erişebilir. [Ayrıntı](#-güvenlik) |
+| 🖼️ **Görsel indirme** | Sayfalardaki PNG, JPEG, WebP, AVIF, SVG ve GIF görsellerini doğal çözünürlük doğrulaması ve yüksek çözünürlüklü sürüm bulma ile eklenti veya masaüstü arayüzünden toplu indirir. |
+| 🤖 **Nehir MCP Server** | Claude Code, OpenAI Codex CLI, Google Antigravity (`agy`) ve Gemini CLI için arayüzsüz `nehir-mcp` sunucusu (20 araç, storyboard, altyazı, Chromium ekran görüntüsü, kaynak manifesti). [Rehber](docs/MCP.tr.md) · [Skill](skills/nehir/SKILL.md) |
 
 ## Kullanım testleri
 

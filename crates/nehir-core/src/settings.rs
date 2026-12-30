@@ -42,6 +42,12 @@ pub struct Settings {
     pub http_version: String,
     /// İlk açılış sihirbazı tamamlandı mı?
     pub onboarded: bool,
+    /// MCP ajanlarının yazmasına izin verilen ek klasörler.
+    pub mcp_allowed_dirs: Vec<PathBuf>,
+    /// Özel Chromium/Chrome yürütülebilir dosya yolu (boş = otomatik bul).
+    pub chromium_path: String,
+    /// Opsiyonel yerel MCP Streamable HTTP portu.
+    pub mcp_http_port: u16,
 }
 
 impl Default for Settings {
@@ -70,6 +76,9 @@ impl Default for Settings {
             list_version: 2,
             http_version: "auto".into(),
             onboarded: false,
+            mcp_allowed_dirs: Vec::new(),
+            chromium_path: String::new(),
+            mcp_http_port: 48214,
         }
     }
 }
@@ -134,6 +143,11 @@ impl Settings {
         if self.download_dir.as_os_str().is_empty() {
             self.download_dir = crate::util::default_download_dir();
         }
+        self.mcp_http_port = self.mcp_http_port.clamp(1024, 65535);
+        self.mcp_allowed_dirs.retain(|p| !p.as_os_str().is_empty());
+        self.mcp_allowed_dirs.sort();
+        self.mcp_allowed_dirs.dedup();
+        self.chromium_path = self.chromium_path.trim().to_string();
         self
     }
 }
@@ -210,6 +224,18 @@ impl Paths {
     }
     pub fn cookies_dir(&self) -> PathBuf {
         self.data_dir.join("cookies")
+    }
+    pub fn mcp_dir(&self) -> PathBuf {
+        self.data_dir.join("mcp")
+    }
+    pub fn mcp_history_file(&self) -> PathBuf {
+        self.mcp_dir().join("history.json")
+    }
+    pub fn mcp_cache_file(&self) -> PathBuf {
+        self.mcp_dir().join("cache.json")
+    }
+    pub fn mcp_lock_file(&self) -> PathBuf {
+        self.mcp_dir().join("store.lock")
     }
 }
 

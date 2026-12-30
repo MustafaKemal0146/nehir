@@ -80,7 +80,7 @@ impl Category {
             "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "odt" | "ods" | "txt" | "epub" | "csv" => Category::Document,
             "zip" | "rar" | "7z" | "tar" | "gz" | "xz" | "bz2" | "zst" | "tgz" | "iso" => Category::Archive,
             "deb" | "rpm" | "appimage" | "exe" | "msi" | "apk" | "sh" | "run" | "flatpakref" | "snap" => Category::Program,
-            "jpg" | "jpeg" | "png" | "gif" | "webp" | "svg" | "bmp" | "tiff" | "heic" => Category::Image,
+            "jpg" | "jpeg" | "png" | "gif" | "webp" | "avif" | "svg" | "bmp" | "tiff" | "heic" => Category::Image,
             _ => Category::Other,
         }
     }

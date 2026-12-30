@@ -448,6 +448,8 @@ async function createMenus() {
     created = true;
     try {
       menus.create({ id: 'nehir-link', title: t('menuLink'), contexts: ['link', 'video', 'audio', 'image'] });
+      menus.create({ id: 'nehir-image', title: t('menuImage'), contexts: ['image'] });
+      menus.create({ id: 'nehir-page-images', title: t('menuPageImages'), contexts: ['page', 'image'] });
       menus.create({ id: 'nehir-page-video', title: t('menuVideo'), contexts: ['page', 'video', 'frame', 'action'] });
       menus.create({ id: 'nehir-page-audio', title: t('menuAudio'), contexts: ['page', 'video', 'frame', 'action'] });
     } catch {}
@@ -463,6 +465,21 @@ menus?.onClicked.addListener((info, tab) => {
   if (info.menuItemId === 'nehir-link') {
     const url = info.linkUrl || info.srcUrl;
     if (url) sendToApp({ url, referer: info.pageUrl || tab?.url, kind: 'file', tabId: tab?.id });
+  } else if (info.menuItemId === 'nehir-image') {
+    let url = info.srcUrl || info.linkUrl;
+    if (url) {
+      try {
+        const u = new URL(url);
+        if (u.pathname === '/_next/image' && u.searchParams.get('url')) url = new URL(u.searchParams.get('url'), u.origin).href;
+        else if (u.hostname === 'pbs.twimg.com') { u.searchParams.set('name', 'orig'); url = u.href; }
+        else { const wp = u.pathname.replace(/-\d{2,5}x\d{2,5}(\.[a-z0-9]{3,5})$/i, '$1'); if (wp !== u.pathname) { u.pathname = wp; url = u.href; } }
+      } catch {}
+      sendToApp({ url, referer: info.pageUrl || tab?.url, kind: 'file', tabId: tab?.id });
+    }
+  } else if (info.menuItemId === 'nehir-page-images') {
+    if (api.action?.openPopup) {
+      api.action.openPopup().catch(() => {});
+    }
   } else if (info.menuItemId === 'nehir-page-video' || info.menuItemId === 'nehir-page-audio') {
     const url = info.pageUrl || tab?.url;
     if (url) sendToApp({ url, referer: url, kind: 'video', tabId: tab?.id, title: tab?.title, audio: info.menuItemId === 'nehir-page-audio' });

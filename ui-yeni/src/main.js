@@ -4,6 +4,7 @@ import { px, catIcon, putPx } from './pixel.js';
 import { Flow, Meter } from './flow.js';
 import { store, animOn, setAnim, $, h, ico, esc, toast, toastError, guard, ask, field, check, text, fmtSize, fmtSpeed, fmtEta, fmtDate } from './ui.js';
 import { openAdd, openRenew, openScan, openTimer, openSettings, openUpdate, openNet, openBrowser, openCountdown, openAbout, openWizard, installYtdlp, connected, scene } from './dialogs.js';
+import { openAgentDownloads, openImageCollector } from '../../ui/src/mcp-ui.js';
 
 // ---------- Durum ----------
 const downloads = new Map(), rows = new Map(), sel = new Set();
@@ -113,7 +114,7 @@ const MENUS = {
   'm.tasks': () => [{ icon: 'add', label: t('m.new'), key: 'Ctrl+N', fn: () => openAdd() }, { icon: 'scan', label: t('scan'), fn: openScan }, null, { label: t('m.selectAll'), key: 'Ctrl+A', fn: act.all }, null, { icon: 'exit', label: t('m.closeWin'), fn: () => api.win.close() }],
   'm.downloads': () => [{ icon: 'play', label: t('resumeAll'), fn: act.resumeAll }, { icon: 'pause', label: t('pauseAll'), fn: act.pauseAll }, { icon: 'broom', label: t('clearFinished'), fn: act.clear }, null, { icon: 'clock', label: t('timer') + '…', fn: guard(() => openTimer(downloads)) }, null, ...afterItems()],
   'm.view': () => [{ label: t('m.pane'), on: !document.body.classList.contains('nopane'), key: 'F4', fn: togglePane }, { label: t('set.anim'), on: animOn(), fn: () => setAnim(!animOn()) }, null, ...['day', 'night', 'system'].map((v) => ({ label: t('m.' + v), on: store.get('theme', 'day') === v, fn: () => { store.set('theme', v); applyTheme(); } }))],
-  'm.tools': () => [{ icon: 'plug', label: t('browser.title') + '…', fn: openBrowser }, { icon: 'net', label: t('net.title') + '…', fn: openNet }, null, { icon: 'drop', label: t('settings.wizard') + '…', fn: guard(openWizard) }, { icon: 'gear', label: t('nav.settings') + '…', fn: guard(() => openSettings()) }],
+  'm.tools': () => [{ icon: 'image', label: document.documentElement.lang === 'tr' ? 'Görsel Topla…' : 'Collect Images…', fn: () => openImageCollector(api, document.documentElement.lang === 'tr' ? 'tr' : 'en', toast) }, { icon: 'plug', label: document.documentElement.lang === 'tr' ? 'Ajan İndirmeleri…' : 'Agent Downloads…', fn: () => openAgentDownloads(api, document.documentElement.lang === 'tr' ? 'tr' : 'en') }, null, { icon: 'plug', label: t('browser.title') + '…', fn: openBrowser }, { icon: 'net', label: t('net.title') + '…', fn: openNet }, null, { icon: 'drop', label: t('settings.wizard') + '…', fn: guard(openWizard) }, { icon: 'gear', label: t('nav.settings') + '…', fn: guard(() => openSettings()) }],
   'm.help': () => [{ icon: 'drop', label: t('m.update') + '…', fn: () => openUpdate(true) }, { icon: 'doc', label: t('m.about'), fn: openAbout }],
 };
 function buildMenubar() {

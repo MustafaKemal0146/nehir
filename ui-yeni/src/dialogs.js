@@ -1,4 +1,5 @@
 import { releaseNotes } from '../../ui/src/release-notes.js';
+import { renderMcpSettings } from '../../ui/src/mcp-ui.js';
 import { DESIGNS, HERE, goDesign } from './design.js';
 import { api } from './api.js';
 import { expandUrls } from './batch.js';
@@ -159,12 +160,15 @@ export async function openSettings(start = 0) {
   const upd = check(t('updates'), s.auto_update);
   const wiz = h('button.btn', { type: 'button', onclick: () => { w.close(); openWizard(); } }, t('settings.wizard'));
   const now = h('button.btn', { type: 'button', onclick: () => openUpdate(true, now) }, t('checkNow'));
+  const mcpBox = h('div.mcp-tab');
+  renderMcpSettings(mcpBox, api, getLanguage(), toast).catch(() => {});
   const w = win({ id: 'dlg-settings', cls: 'sheetwin', title: t('settings.title'), icon: 'gear', body: [tabs([
     [t('settings.general'), h('div.cols', null, field(t('settings.language'), lang), field(t('settings.design'), design)), field(t('settings.dir'), row(dir, pick)), cat, notif, tray, auto, anim, h('p.hint', null, t('set.animHint')), wiz],
     [t('set.conn'), autoConn, h('div.cols', null, field(t('settings.connections'), conn), field(t('settings.concurrent'), conc)), group(t('set.limitOn'), h('div.cols', null, limOn, field(t('settings.speed'), lim))), field(t('settings.http'), http, t('settings.httpHint')), field(t('settings.port'), port, t('settings.portHint'))],
     [t('set.capture'), field(t('settings.capture'), cap, t('settings.captureHint')), clip],
     [t('settings.video'), field(t('settings.quality'), q), ytdlpLine(status, () => openSettings(3))],
     [t('set.update'), upd, h('p.hint', null, t('about.version', { v: status.version })), now],
+    [getLanguage() === 'tr' ? 'Yapay Zekâ / MCP' : 'AI / MCP', mcpBox],
   ], start)], buttons: [{ label: t('cancel') }, { label: t('save'), main: true, fn: async () => {
     if (!port.reportValidity() || !lim.reportValidity()) return false;
     await api.setSettings({

@@ -1,11 +1,17 @@
+pub mod agent_store;
 pub mod bridge;
+pub mod browser;
 pub mod checksum;
 pub mod engine;
+pub mod images;
 pub mod manager;
+pub mod mcp_cfg;
+pub mod media;
 pub mod model;
 pub mod native;
 pub mod nettune;
 pub mod platform;
+pub mod security;
 pub mod settings;
 pub mod util;
 pub mod video;

@@ -7,6 +7,7 @@ import { t, setLanguage, applyI18n, getLanguage } from './i18n.js';
 // JS içindeki şablon metinlerde "/src/logo.png" yazmak yayın sürümünde çalışmaz (Vite yalnızca import'ları
 // ve HTML'deki adresleri işler); bu yüzden içe aktarılır.
 import logoUrl from './logo.png';
+import { openAgentDownloads, openImageCollector, openMcpDialog } from './mcp-ui.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
@@ -763,7 +764,17 @@ async function main() {
   await syncLanguage();
   applyI18n();
   quickLimit();
+  const syncMcpLabels = () => {
+    const tr = getLanguage() === 'tr';
+    const bi = $('#btn-images span:last-child'); if (bi) bi.textContent = tr ? 'Görsel Topla' : 'Collect Images';
+    const ba = $('#btn-agents span:last-child'); if (ba) ba.textContent = tr ? 'Ajan İndirmeleri' : 'Agent Downloads';
+    const bm = $('#btn-mcp span:last-child'); if (bm) bm.textContent = tr ? 'Yapay Zekâ / MCP' : 'AI / MCP';
+  };
+  syncMcpLabels();
   $('#btn-scan').onclick = () => scanSite(openAddDialog);
+  $('#btn-images').onclick = () => openImageCollector(api, getLanguage(), toast);
+  $('#btn-agents').onclick = () => openAgentDownloads(api, getLanguage());
+  $('#btn-mcp').onclick = () => openMcpDialog(api, getLanguage(), toast);
   if (isTauri) checkUpdate(false).catch(() => {});
   for (const d of await api.list()) downloads.set(d.id, d);
   renderNav();

@@ -33,6 +33,28 @@
     <label><input id="all" type="checkbox"><span id="selectAll"></span></label>
     <div id="links"></div><button id="sendLinks" class="primary"></button>
   </details>
+  <details id="imgBatch"><summary id="imagesTitle"></summary>
+    <div class="img-filters">
+      <select id="imgMinW">
+        <option value="0" id="imgMinAll"></option>
+        <option value="400">≥ 400px</option>
+        <option value="800">≥ 800px</option>
+        <option value="1280">≥ 1280px</option>
+      </select>
+      <select id="imgFmt">
+        <option value="" id="imgFmtAll"></option>
+        <option value="png">PNG</option>
+        <option value="jpeg">JPEG</option>
+        <option value="webp">WebP</option>
+        <option value="avif">AVIF</option>
+        <option value="svg">SVG</option>
+        <option value="gif">GIF</option>
+      </select>
+    </div>
+    <label class="img-all"><input id="imgAll" type="checkbox"><span id="imgSelectAll"></span></label>
+    <div id="imagesGrid" class="img-grid"></div>
+    <button id="sendImages" class="primary"></button>
+  </details>
   <h2 id="mediaTitle"></h2>
   <ul id="media"></ul>
   <p id="noMedia" class="muted"></p>
