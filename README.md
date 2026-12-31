@@ -2,13 +2,13 @@
 
 <img src="assets/nehir-256.png" alt="Nehir" width="120" height="120">
 
-# Nehir
+# Nehir + MCP
 
 ### *Damla damla değil, nehir gibi.*
 
-**Linux için hızlı, çok bağlantılı indirme yöneticisi.**
+**Linux için hızlı, çok bağlantılı indirme yöneticisi; yapay zekâ ajanların için MCP sunucusuyla birlikte.**
 
-Tarayıcıdaki indirmeleri ve videoları yakalar, 32'ye kadar paralel bağlantıyla indirir; YouTube dahil 1000'den fazla siteden video ve müzik çeker.
+Tarayıcıdaki indirmeleri ve videoları yakalar, 32'ye kadar paralel bağlantıyla indirir; YouTube dahil 1000'den fazla siteden video ve müzik çeker. **Nehir MCP** ile Claude Code, Codex CLI gibi ajanlar aynı gücü senin yerine kullanır: video arar, indirir, keser ve web sayfalarının ekran görüntüsünü alır.
 
 [![Sürüm](https://img.shields.io/github/v/release/MustafaKemal0146/nehir?style=for-the-badge&color=1f6feb&label=s%C3%BCr%C3%BCm)](https://github.com/MustafaKemal0146/nehir/releases/latest)
 [![Lisans: MIT](https://img.shields.io/badge/lisans-MIT-2ea043?style=for-the-badge)](LICENSE)
@@ -51,7 +51,24 @@ Tarayıcı eklentisi indirmeyi yakalar ve paralel bağlantılarla indirmesi içi
 | 🛜 **Ağ optimizasyonu** | TCP/IP (BBR, tamponlar) ve Wi-Fi sürücüsü ayarlarını inceler; onayınla uygular, tek tıkla geri alır. [Ayrıntı](#-ağ-optimizasyonu) |
 | 🔒 **Güvenli köprü** | Eklenti ile uygulama arasındaki yerel köprüye yalnızca tarayıcı eklentileri erişebilir. [Ayrıntı](#-güvenlik) |
 | 🖼️ **Görsel indirme** | Sayfalardaki PNG, JPEG, WebP, AVIF, SVG ve GIF görsellerini doğal çözünürlük doğrulaması ve yüksek çözünürlüklü sürüm bulma ile eklenti veya masaüstü arayüzünden toplu indirir. |
-| 🤖 **Nehir MCP Server** | Claude Code, OpenAI Codex CLI, Google Antigravity (`agy`) ve Gemini CLI için arayüzsüz `nehir-mcp` sunucusu (20 araç, storyboard, altyazı, Chromium ekran görüntüsü, kaynak manifesti). [Rehber](docs/MCP.tr.md) · [Skill](skills/nehir/SKILL.md) |
+| 🤖 **Nehir MCP Server** | Claude Code, OpenAI Codex CLI, Google Antigravity (`agy`) ve Gemini CLI için arayüzsüz `nehir-mcp` sunucusu (21 araç, storyboard, altyazı, Chromium ekran görüntüsü, kaynak manifesti). [Rehber](docs/MCP.tr.md) · [Skill](skills/nehir/SKILL.md) |
+
+## 🤖 Nehir MCP: ajanın senin için indirsin
+
+<p align="center"><img src="docs/screenshots/mcp-akis.svg" alt="Ajana yazdığın istek Nehir MCP üzerinden arama, indirme, ekran görüntüsü ve kurguya hazır dosyalara dönüşür" width="900"></p>
+
+Video hazırlarken kaynak toplamayı ajanına bırak. `nehir-mcp` bilgisayarında çalışır ve yalnız izin verdiğin klasörlere yazar:
+
+```sh
+nehir-mcp install claude --allow-dir "$HOME/Videolar/proje"   # ya da: codex, agy, gemini, all
+```
+
+- **Bul ve indir:** YouTube'da kelimeyle arar; video, ses ya da yalnız seçtiğin zaman aralığını indirir. YouTube ve X paylaşımlarıyla denendi.
+- **Ekran görüntüsü:** tüm sayfayı ya da bir başlık ve altındaki metni yakalar.
+- **Kurguya hazırla:** storyboard ve kare çıkarır, altyazıyı okur, kırpar, H.264/AAC MP4'e dönüştürür.
+- **Kaynağı unutma:** istediğinde dosyanın yanına `nehir-manifest.json` yazar.
+
+Her site izin vermez: giriş isteyen ya da robot doğrulaması gösteren sayfalarda sonuç alınamaz. Ekran görüntüsünü kullanmadan önce bak. X paylaşımlarını görüntülemek için resmî gömme adresi kullanılır. MCP sunucusu Flatpak paketinde yok. [Kurulum ve araç listesi](docs/MCP.tr.md)
 
 ## Kullanım testleri
 
@@ -84,17 +101,17 @@ Tarayıcı eklentisi indirmeyi yakalar ve paralel bağlantılarla indirmesi içi
 
 ### 1. Uygulamayı kur
 
-[Sürüm sayfasından](https://github.com/MustafaKemal0146/nehir/releases/tag/v2.0.1) dağıtımına uygun dosyayı indir. Dosyayı indirdiğin dizinde ilgili komutu çalıştır.
+[Sürüm sayfasından](https://github.com/MustafaKemal0146/nehir/releases/tag/v2.1.0) dağıtımına uygun dosyayı indir. Dosyayı indirdiğin dizinde ilgili komutu çalıştır.
 
 | Linux | Komut |
 |---|---|
-| Ubuntu / Debian | `sudo apt install ./nehir_2.0.1_amd64.deb` |
-| Fedora | `sudo dnf install ./nehir-2.0.1-1.x86_64.rpm` |
-| openSUSE Tumbleweed | `sudo zypper install ./nehir-2.0.1-1.x86_64.rpm` |
-| Arch Linux | `sudo pacman -U ./nehir-bin-2.0.1-1-x86_64.pkg.tar.zst` |
-| Flatpak | `flatpak install --user --bundle ./nehir-2.0.1-x86_64.flatpak` |
+| Ubuntu / Debian | `sudo apt install ./nehir_2.1.0_amd64.deb` |
+| Fedora | `sudo dnf install ./nehir-2.1.0-1.x86_64.rpm` |
+| openSUSE Tumbleweed | `sudo zypper install ./nehir-2.1.0-1.x86_64.rpm` |
+| Arch Linux | `sudo pacman -U ./nehir-bin-2.1.0-1-x86_64.pkg.tar.zst` |
+| Flatpak | `flatpak install --user --bundle ./nehir-2.1.0-x86_64.flatpak` |
 
-İmzalı dosya listesini doğrulayarak kurmak için güvendiğin kaynak kopyasında `packaging/install.sh v2.0.1` çalıştır. Flatpak kullanıyorsan önce Nehir’i aç. Tepsi, ağ optimizasyonu ve tarayıcıdan otomatik başlatma bu pakette yok. [Test sonuçları ve paket farkları](docs/LINUX.md).
+İmzalı dosya listesini doğrulayarak kurmak için güvendiğin kaynak kopyasında `packaging/install.sh v2.1.0` çalıştır. Flatpak kullanıyorsan önce Nehir’i aç. Tepsi, ağ optimizasyonu ve tarayıcıdan otomatik başlatma bu pakette yok. [Test sonuçları ve paket farkları](docs/LINUX.md).
 
 Nehir açılışta en fazla 24 saatte bir yeni sürüm arar. Ayarlar’dan istediğin zaman kontrol edebilirsin. **Güncelle** düğmesi imzayı doğrulayıp yeni sürümü kurar: DEB, RPM ve Arch paketlerinde sistem parolan istenir, `~/.local/opt` altındaki kullanıcı kurulumunda istenmez. Flatpak paketinde düğme yoktur.
 

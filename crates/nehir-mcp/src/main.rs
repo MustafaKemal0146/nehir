@@ -2,8 +2,10 @@
 //!
 //! IMPORTANT: All logs are routed exclusively to `stderr` so `stdout` stays clean JSON-RPC.
 
+mod downloads;
 mod params;
 mod server;
+mod session;
 
 use clap::{Parser, Subcommand};
 use nehir_core::agent_store::AgentStore;
@@ -90,6 +92,7 @@ enum Cmd {
 fn load_settings_and_paths() -> (Paths, Settings) {
     let base = Paths::default_dirs();
     let settings: Settings = nehir_core::settings::read_state::<Settings>(&base.settings_file())
+        .inspect_err(|e| eprintln!("nehir-mcp: settings unreadable, using defaults: {e}"))
         .unwrap_or_default()
         .sanitized();
     (base, settings)
@@ -129,21 +132,18 @@ fn build_mcp_server(
     allow_localhost: bool,
     agent: Option<String>,
     idle_browser_secs: u64,
-) -> Result<NehirMcp, String> {
+) -> Result<(NehirMcp, session::Session), String> {
     let mut all_dirs = allow_dirs;
     all_dirs.extend(collect_env_allow_dirs());
     let policy = PathPolicy::from_settings(&settings, &all_dirs);
 
-    // Keep MCP manager state strictly isolated from GUI downloads.json and browser cookies.
-    let mcp_paths = Paths {
-        config_dir: base_paths.config_dir.clone(),
-        data_dir: base_paths.mcp_dir(),
-    };
-    let manager = Manager::try_new(mcp_paths)?;
+    // Keep MCP manager state isolated from the GUI and from other agent processes.
+    let session = session::Session::create(&base_paths, &settings).map_err(|e| format!("session: {e}"))?;
+    let manager = Manager::try_new_isolated(session.paths(), allow_localhost)?;
     let store = AgentStore::new(base_paths.clone());
     let browser = BrowserPool::new(settings.chromium_path.clone(), Duration::from_secs(idle_browser_secs.max(5)));
 
-    Ok(NehirMcp::new(manager, store, base_paths, policy, browser, allow_localhost, agent))
+    Ok((NehirMcp::new(manager, store, base_paths, policy, browser, allow_localhost, agent), session))
 }
 
 async fn run_http_server(
@@ -160,12 +160,15 @@ async fn run_http_server(
     if !addr.ip().is_loopback() {
         return Err("refusing to bind MCP HTTP server to non-loopback address".into());
     }
-    let server = build_mcp_server(base_paths, settings, allow_dirs, allow_localhost, agent, idle_browser_secs)?;
+    if token.trim().is_empty() {
+        return Err("--token must not be empty".into());
+    }
+    let (server, _session) = build_mcp_server(base_paths, settings, allow_dirs, allow_localhost, agent, idle_browser_secs)?;
     let server_for_shutdown = server.clone();
     let expected_auth = format!("Bearer {token}");
 
     let service = StreamableHttpService::new(
-        move || Ok(server.clone()),
+        move || Ok(server.for_new_session()),
         Arc::new(LocalSessionManager::default()),
         StreamableHttpServerConfig::default(),
     );
@@ -199,12 +202,31 @@ async fn run_http_server(
 
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
-            server_for_shutdown.browser.shutdown().await;
-            let _ = server_for_shutdown.manager.shutdown().await;
+            session::terminated().await;
+            stop(&server_for_shutdown).await;
         })
         .await?;
     Ok(())
+}
+
+async fn stop(server: &NehirMcp) {
+    server.stop_downloads().await;
+    server.browser.shutdown().await;
+    let _ = server.manager.shutdown().await;
+}
+
+fn allow_dir_args(dirs: Vec<PathBuf>) -> Vec<String> {
+    let mut args = Vec::new();
+    for d in dirs {
+        if args.is_empty() {
+            args.push("serve".to_string());
+        }
+        // Agents start the server from their own working directory.
+        let d = std::path::absolute(&d).unwrap_or(d);
+        args.push("--allow-dir".to_string());
+        args.push(d.to_string_lossy().into_owned());
+    }
+    args
 }
 
 #[tokio::main]
@@ -239,26 +261,33 @@ async fn main() {
                     std::process::exit(1);
                 }
             } else {
-                let server = match build_mcp_server(base_paths, settings, allow_dirs, allow_localhost, agent, idle_browser_secs) {
+                let (server, session) = match build_mcp_server(base_paths, settings, allow_dirs, allow_localhost, agent, idle_browser_secs) {
                     Ok(s) => s,
                     Err(e) => {
                         eprintln!("nehir-mcp init error: {e}");
                         std::process::exit(1);
                     }
                 };
-                let shutdown_browser = server.browser.clone();
-                let shutdown_mgr = server.manager.clone();
-                match server.serve(rmcp::transport::stdio()).await {
-                    Ok(running) => {
-                        let _ = running.waiting().await;
-                    }
+                let for_shutdown = server.clone();
+                let serve = async move {
+                    let running = server.serve(rmcp::transport::stdio()).await.map_err(|e| e.to_string())?;
+                    let _ = running.waiting().await;
+                    Ok::<_, String>(())
+                };
+                let result = tokio::select! {
+                    r = serve => r,
+                    _ = session::terminated() => Ok(()),
+                };
+                stop(&for_shutdown).await;
+                drop(session);
+                // The stdin reader thread cannot be interrupted; exit instead of waiting for it.
+                match result {
+                    Ok(()) => std::process::exit(0),
                     Err(e) => {
                         eprintln!("nehir-mcp stdio error: {e}");
                         std::process::exit(1);
                     }
                 }
-                shutdown_browser.shutdown().await;
-                let _ = shutdown_mgr.shutdown().await;
             }
         }
         Cmd::Install { target, scope, allow_dirs } => {
@@ -270,11 +299,7 @@ async fn main() {
                 }
             };
             let sc = Scope::parse(&scope);
-            let mut args = Vec::new();
-            for d in allow_dirs {
-                args.push("--allow-dir".to_string());
-                args.push(d.to_string_lossy().into_owned());
-            }
+            let args = allow_dir_args(allow_dirs);
             let mut failed = false;
             for t in targets {
                 let r = mcp_cfg::install_agent(t, &home, sc, cwd.as_deref(), &mcp_bin, &args, true);
@@ -350,11 +375,7 @@ async fn main() {
             }
         }
         Cmd::PrintConfig { format, allow_dirs } => {
-            let mut args = Vec::new();
-            for d in allow_dirs {
-                args.push("--allow-dir".to_string());
-                args.push(d.to_string_lossy().into_owned());
-            }
+            let args = allow_dir_args(allow_dirs);
             print!("{}", mcp_cfg::print_config(&format, &mcp_bin, &args));
         }
     }

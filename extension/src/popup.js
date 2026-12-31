@@ -178,6 +178,15 @@ $('batch').ontoggle = async () => {
   };
 };
 
+const loads = (src) => new Promise((resolve) => {
+  const probe = new Image();
+  const done = (ok) => { clearTimeout(timer); resolve(ok); };
+  const timer = setTimeout(done, 8000, false);
+  probe.onload = () => done(true);
+  probe.onerror = () => done(false);
+  probe.src = src;
+});
+
 $('imgBatch').ontoggle = async () => {
   if (!$('imgBatch').open || !tab || $('imagesGrid').childElementCount) return;
   let imgs;
@@ -213,7 +222,9 @@ $('imgBatch').ontoggle = async () => {
     $('sendImages').disabled = true;
     let done = 0;
     for (const c of selected) {
-      const result = await send({ type: 'download', url: c.im.url, kind: 'file', referer: tab.url, tabId: tab.id });
+      // The high-resolution address is a guess; fall back to the one the page really used.
+      const url = await loads(c.im.url) ? c.im.url : (c.im.fallbackUrl || c.im.url);
+      const result = await send({ type: 'download', url, kind: 'file', referer: tab.url, tabId: tab.id });
       if (result?.ok) { done++; c.box.checked = false; }
       $('sendImages').textContent = t('sendImages') + ' · ' + done + '/' + selected.length;
     }

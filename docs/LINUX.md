@@ -1,4 +1,4 @@
-# Linux · 2.0.1
+# Linux · 2.1.0
 
 ## Kullanım
 
@@ -17,13 +17,13 @@ Gereken araçlar Rust, Node.js, GTK 3, WebKitGTK 4.1, AppIndicator, dpkg-deb, rp
 ```sh
 (cd ui && npm ci && npm run build)
 node extension/build.mjs --zip
-cargo build --release -p nehir-app -p nehir-host
+cargo build --release -p nehir-app -p nehir-host -p nehir-mcp
 packaging/build-linux.sh
 ```
 
 `dist/` altında Debian paketi, RPM ve sürüm ile mimariye bağlı PKGBUILD üretilir. Arch üzerinde RPM araçları yoksa `packaging/build-linux.sh --arch-only` kullanılabilir. Arch paketi için `cd dist` ile dizine geçip `makepkg -si` çalıştır. AUR'a gönderilecek .SRCINFO dosyasını `makepkg --printsrcinfo > .SRCINFO` ile üret. AUR'a gönderim otomatik yapılmaz.
 
-İmzalı bir sürümü güvenilir depo kopyasından `packaging/install.sh v2.0.1` ile kur. Sürümün GitHub'da yayımlanmış olması gerekir. Ubuntu ve Debian için apt, Fedora ailesi için dnf, openSUSE için zypper, Arch için makepkg seçilir. Diğer dağıtımlar, NixOS ve musl sistemler Flatpak yoluna yönlendirilir. Bu sistemlerde Flatpak desteği ayrıca gerekir. Yalnızca x86_64 paketi üretilir. Seçimi indirme yapmadan görmek için komuta `--print-plan` ekle.
+İmzalı bir sürümü güvenilir depo kopyasından `packaging/install.sh v2.1.0` ile kur. Sürümün GitHub'da yayımlanmış olması gerekir. Ubuntu ve Debian için apt, Fedora ailesi için dnf, openSUSE için zypper, Arch için makepkg seçilir. Diğer dağıtımlar, NixOS ve musl sistemler Flatpak yoluna yönlendirilir. Bu sistemlerde Flatpak desteği ayrıca gerekir. Yalnızca x86_64 paketi üretilir. Seçimi indirme yapmadan görmek için komuta `--print-plan` ekle.
 
 ## Dağıtım denemeleri
 
@@ -48,7 +48,7 @@ Docker içindeki yerel paket testlerinde iç içe kullanıcı ad alanları kıs�
 GNOME Platform 50 ve Flatpak kurulu bir sistemde `packaging/build-flatpak.sh` ile paketi üret. Çalışma ortamı için Flathub kullanılır. Yerel paketi şu şekilde kurup açabilirsin.
 
 ```sh
-flatpak install --user --bundle dist/nehir-2.0.1-x86_64.flatpak
+flatpak install --user --bundle dist/nehir-2.1.0-x86_64.flatpak
 flatpak run org.nehir.app
 ```
 

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" width="1200" height="520" font-family="Inter, 'Segoe UI', system-ui, sans-serif" role="img" aria-label="Your request to the agent becomes search, downloads, screenshots and edit-ready files through Nehir MCP">
+<rect width="1200" height="520" rx="24" fill="#0d1117"/>
+<text x="40" y="56" font-size="28" fill="#ffffff" font-weight="700" text-anchor="start">You ask, your agent downloads with Nehir</text>
+<text x="40" y="86" font-size="17" fill="#8b949e" font-weight="400" text-anchor="start">Search, download, screenshot and cut, all on your own computer</text>
+<rect x="40" y="120" width="330" height="360" rx="18" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="64" y="158" font-size="15" fill="#8b949e" font-weight="600" text-anchor="start">YOU TYPE</text>
+<rect x="64" y="178" width="282" height="170" rx="18" fill="#1f6feb" stroke="#1f6feb" stroke-width="1.5"/>
+<text x="84" y="212" font-size="18" fill="#ffffff" font-weight="400" text-anchor="start">“Find the launch video of</text>
+<text x="84" y="240" font-size="18" fill="#ffffff" font-weight="400" text-anchor="start">the new model, cut seconds</text>
+<text x="84" y="268" font-size="18" fill="#ffffff" font-weight="400" text-anchor="start">5–10 and screenshot the</text>
+<text x="84" y="296" font-size="18" fill="#ffffff" font-weight="400" text-anchor="start">announcement page.”</text>
+<text x="64" y="392" font-size="17" fill="#e6edf3" font-weight="600" text-anchor="start">Claude Code · Codex CLI</text>
+<text x="64" y="420" font-size="17" fill="#e6edf3" font-weight="600" text-anchor="start">Antigravity · Gemini CLI</text>
+<text x="64" y="452" font-size="14" fill="#8b949e" font-weight="400" text-anchor="start">or any other MCP client</text>
+<rect x="470" y="205" width="230" height="190" rx="18" fill="#0b3d91" stroke="#58a6ff" stroke-width="1.5"/>
+<text x="585" y="278" font-size="30" fill="#ffffff" font-weight="700" text-anchor="middle">Nehir MCP</text>
+<text x="585" y="312" font-size="15" fill="#c9d1d9" font-weight="400" text-anchor="middle">runs on your computer</text>
+<text x="585" y="336" font-size="15" fill="#c9d1d9" font-weight="400" text-anchor="middle">only folders you allow</text>
+<path d="M378 300H462" stroke="#58a6ff" stroke-width="4" stroke-linecap="round"/><path d="M450 290L462 300L450 310" fill="none" stroke="#58a6ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M708 300H792" stroke="#58a6ff" stroke-width="4" stroke-linecap="round"/><path d="M780 290L792 300L780 310" fill="none" stroke="#58a6ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="800" y="120" width="360" height="360" rx="18" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="824" y="158" font-size="15" fill="#8b949e" font-weight="600" text-anchor="start">WHAT LANDS IN YOUR PROJECT</text>
+<circle cx="832" cy="190" r="6" fill="#3fb950"/>
+<text x="850" y="196" font-size="18" fill="#ffffff" font-weight="600" text-anchor="start">Video and audio</text>
+<text x="850" y="217" font-size="14" fill="#8b949e" font-weight="400" text-anchor="start">YouTube search; YouTube and X downloads</text>
+<circle cx="832" cy="246" r="6" fill="#3fb950"/>
+<text x="850" y="252" font-size="18" fill="#ffffff" font-weight="600" text-anchor="start">Screenshots</text>
+<text x="850" y="273" font-size="14" fill="#8b949e" font-weight="400" text-anchor="start">a whole page or a single section</text>
+<circle cx="832" cy="302" r="6" fill="#3fb950"/>
+<text x="850" y="308" font-size="18" fill="#ffffff" font-weight="600" text-anchor="start">Clips and frames</text>
+<text x="850" y="329" font-size="14" fill="#8b949e" font-weight="400" text-anchor="start">time range, storyboard, subtitles</text>
+<circle cx="832" cy="358" r="6" fill="#3fb950"/>
+<text x="850" y="364" font-size="18" fill="#ffffff" font-weight="600" text-anchor="start">Edit-ready files</text>
+<text x="850" y="385" font-size="14" fill="#8b949e" font-weight="400" text-anchor="start">H.264/AAC MP4, images, MP3</text>
+<circle cx="832" cy="414" r="6" fill="#3fb950"/>
+<text x="850" y="420" font-size="18" fill="#ffffff" font-weight="600" text-anchor="start">Source manifest</text>
+<text x="850" y="441" font-size="14" fill="#8b949e" font-weight="400" text-anchor="start">records where each file came from</text>
+</svg>

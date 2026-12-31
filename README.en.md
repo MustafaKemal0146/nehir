@@ -2,13 +2,13 @@
 
 <img src="assets/nehir-256.png" alt="Nehir" width="120" height="120">
 
-# Nehir
+# Nehir + MCP
 
 ### *Not drop by drop. Like a river.*
 
-**A fast, multi-connection download manager for Linux.**
+**A fast, multi-connection download manager for Linux, with an MCP server for your AI agents.**
 
-It captures downloads and videos from your browser, fetches them over up to 32 parallel connections, and grabs video and music from 1000+ sites including YouTube.
+It captures downloads and videos from your browser, fetches them over up to 32 parallel connections, and grabs video and music from 1000+ sites including YouTube. With **Nehir MCP**, agents such as Claude Code and Codex CLI use it for you: they search for videos, download and cut them, and screenshot web pages.
 
 [![Release](https://img.shields.io/github/v/release/MustafaKemal0146/nehir?style=for-the-badge&color=1f6feb)](https://github.com/MustafaKemal0146/nehir/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2ea043?style=for-the-badge)](LICENSE)
@@ -51,7 +51,24 @@ The extension captures browser downloads and sends them to Nehir for parallel tr
 | 🛜 **Network optimisation** | Inspects TCP/IP (BBR, buffers) and Wi-Fi driver settings; applies them with your approval and reverts in one click. [Details](#-network-optimisation) |
 | 🔒 **Secure bridge** | Only browser extensions can talk to the local bridge. [Details](#-security) |
 | 🖼️ **Image downloader** | Discovers PNG, JPEG, WebP, AVIF, SVG, and GIF images on webpages with natural resolution checks and high-res URL upgrades from both the browser extension and desktop UI. |
-| 🤖 **Nehir MCP Server** | Headless `nehir-mcp` server for Claude Code, OpenAI Codex CLI, Google Antigravity (`agy`), and Gemini CLI (20 tools, storyboards, subtitles, Chromium screenshots, attribution manifests). [Guide](docs/MCP.md) · [Skill](skills/nehir/SKILL.md) |
+| 🤖 **Nehir MCP Server** | Headless `nehir-mcp` server for Claude Code, OpenAI Codex CLI, Google Antigravity (`agy`), and Gemini CLI (21 tools, storyboards, subtitles, Chromium screenshots, attribution manifests). [Guide](docs/MCP.md) · [Skill](skills/nehir/SKILL.md) |
+
+## 🤖 Nehir MCP: let your agent do the fetching
+
+<p align="center"><img src="docs/screenshots/mcp-akis-en.svg" alt="Your request to the agent becomes search, downloads, screenshots and edit-ready files through Nehir MCP" width="900"></p>
+
+Leave source gathering for your videos to your agent. `nehir-mcp` runs on your computer and writes only to folders you allow:
+
+```sh
+nehir-mcp install claude --allow-dir "$HOME/Videos/project"   # or: codex, agy, gemini, all
+```
+
+- **Find and download:** searches YouTube by words; downloads video, audio or just the time range you pick. Tried with YouTube and X posts.
+- **Screenshots:** a whole page, or a heading with the text under it.
+- **Prepare for editing:** storyboards and frames, subtitles, trimming, conversion to H.264/AAC MP4.
+- **Keep the source:** on request it writes `nehir-manifest.json` next to the file.
+
+Not every site cooperates: pages that require a sign-in or show a robot check give no result, so look at a screenshot before using it. X posts are captured through the official embed address. The Flatpak package does not include the MCP server. [Setup and tool list](docs/MCP.md)
 
 ## Usage tests
 
@@ -84,17 +101,17 @@ Choose **Settings → General → App theme**. Downloads continue while you swit
 
 ### 1. Install the app
 
-Download the file for your distribution from the [release page](https://github.com/MustafaKemal0146/nehir/releases/tag/v2.0.1). Run the matching command in the download directory.
+Download the file for your distribution from the [release page](https://github.com/MustafaKemal0146/nehir/releases/tag/v2.1.0). Run the matching command in the download directory.
 
 | Linux | Command |
 |---|---|
-| Ubuntu / Debian | `sudo apt install ./nehir_2.0.1_amd64.deb` |
-| Fedora | `sudo dnf install ./nehir-2.0.1-1.x86_64.rpm` |
-| openSUSE Tumbleweed | `sudo zypper install ./nehir-2.0.1-1.x86_64.rpm` |
-| Arch Linux | `sudo pacman -U ./nehir-bin-2.0.1-1-x86_64.pkg.tar.zst` |
-| Flatpak | `flatpak install --user --bundle ./nehir-2.0.1-x86_64.flatpak` |
+| Ubuntu / Debian | `sudo apt install ./nehir_2.1.0_amd64.deb` |
+| Fedora | `sudo dnf install ./nehir-2.1.0-1.x86_64.rpm` |
+| openSUSE Tumbleweed | `sudo zypper install ./nehir-2.1.0-1.x86_64.rpm` |
+| Arch Linux | `sudo pacman -U ./nehir-bin-2.1.0-1-x86_64.pkg.tar.zst` |
+| Flatpak | `flatpak install --user --bundle ./nehir-2.1.0-x86_64.flatpak` |
 
-To verify the signed checksums before installation, run `packaging/install.sh v2.0.1` from a trusted checkout. With Flatpak, open Nehir first. Tray integration, network tuning and browser auto-launch are unavailable. [Test matrix and package differences (Turkish)](docs/LINUX.md).
+To verify the signed checksums before installation, run `packaging/install.sh v2.1.0` from a trusted checkout. With Flatpak, open Nehir first. Tray integration, network tuning and browser auto-launch are unavailable. [Test matrix and package differences (Turkish)](docs/LINUX.md).
 
 Nehir checks for updates at startup at most once every 24 hours. Check manually in Settings at any time. The **Install** button verifies the signature and installs the new version: DEB, RPM and Arch packages ask for your system password, a per-user install under `~/.local/opt` does not. The Flatpak package has no button.
 

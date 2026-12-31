@@ -108,6 +108,7 @@ struct SpeedSample {
 }
 
 struct Inner {
+    isolated: bool,
     local_limits: Mutex<HashMap<Uuid, Arc<SpeedLimit>>>,
     renewal: Mutex<Option<(Uuid, Instant)>>,
     stopping: std::sync::atomic::AtomicBool,
@@ -169,6 +170,14 @@ impl Manager {
         Self::try_new(paths).expect("Kayıt okunamadı")
     }
     pub fn try_new(paths: Paths) -> Result<Manager, String> {
+        Self::build(paths, None)
+    }
+    /// Ajan (MCP) yöneticisi: her yönlendirme ve DNS yanıtı SSRF kurallarından geçer,
+    /// kullanıcının yt-dlp yapılandırması okunmaz.
+    pub fn try_new_isolated(paths: Paths, allow_localhost: bool) -> Result<Manager, String> {
+        Self::build(paths, Some(allow_localhost))
+    }
+    fn build(paths: Paths, guard: Option<bool>) -> Result<Manager, String> {
         let settings: Settings = crate::settings::read_state(&paths.settings_file())?;
         let settings = settings.sanitized();
         let mut items: Vec<Download> = crate::settings::read_state(&paths.downloads_file())?;
@@ -195,8 +204,17 @@ impl Manager {
             tx,
             settings: RwLock::new(settings),
             limiter,
-            client: engine::build_client().expect("http istemcisi"),
-            client_h2: engine::build_client_h2().expect("http/2 istemcisi"),
+            client: match guard {
+                Some(local) => crate::security::guard_client(engine::client_builder(), local).build(),
+                None => engine::build_client(),
+            }
+            .expect("http istemcisi"),
+            client_h2: match guard {
+                Some(local) => crate::security::guard_client(engine::h2_builder(), local).build(),
+                None => engine::build_client_h2(),
+            }
+            .expect("http/2 istemcisi"),
+            isolated: guard.is_some(),
             paths,
             last_save: Mutex::new(Instant::now()),
             extensions_seen: Mutex::new(HashMap::new()),
@@ -1040,6 +1058,7 @@ impl Manager {
             user_agent: d.user_agent.clone(),
             referer: d.referer.clone(),
             cookie_file,
+            isolated: self.inner.isolated,
             ytdlp,
             connections: if settings.limit() > 0 || d.limit_kbps > 0 { 1 } else { 4 },
             rate: [settings.limit() / settings.max_concurrent as u64, d.limit_kbps.saturating_mul(1024)]

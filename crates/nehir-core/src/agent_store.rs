@@ -148,7 +148,13 @@ impl AgentStore {
         match std::fs::read(path) {
             Ok(bytes) => match serde_json::from_slice(&bytes) {
                 Ok(val) => Ok(val),
-                Err(_) => Ok(T::default()),
+                Err(e) => {
+                    // Keep the unreadable file instead of silently overwriting it.
+                    let keep = path.with_extension(format!("corrupt-{}.bak", now_secs()));
+                    std::fs::write(&keep, &bytes)?;
+                    tracing::warn!("{}: {e}; copy kept at {}", path.display(), keep.display());
+                    Ok(T::default())
+                }
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
             Err(e) => Err(e),
@@ -191,7 +197,7 @@ impl AgentStore {
             .filter(|r| state.map(|s| r.state.eq_ignore_ascii_case(s)).unwrap_or(true))
             .filter(|r| media_type.map(|m| r.media_type.eq_ignore_ascii_case(m)).unwrap_or(true))
             .skip(offset)
-            .take(limit.max(1).min(500))
+            .take(limit.clamp(1, MAX_HISTORY_ITEMS))
             .collect();
         Ok(out)
     }
@@ -214,6 +220,10 @@ impl AgentStore {
                 .map(|p| p == target)
                 .unwrap_or(false)
         })
+    }
+
+    pub fn find(&self, id: Uuid) -> std::io::Result<Option<AgentDownloadRecord>> {
+        Ok(self.list_history(MAX_HISTORY_ITEMS, 0, None, None)?.into_iter().find(|r| r.id == id))
     }
 
     pub fn cache_lookup(&self, key: &str) -> std::io::Result<Option<CacheEntry>> {
@@ -300,31 +310,29 @@ pub struct ManifestFile {
     pub items: Vec<ManifestEntry>,
 }
 
-/// Appends or updates an entry in `<dir>/nehir-manifest.json` using an adjacent lock file.
+/// Appends or updates an entry in `<dir>/nehir-manifest.json`.
+///
+/// The directory itself is locked: no lock file is left in the user's project, and there is no
+/// unlink/recreate race between processes. An unreadable manifest is reported, never replaced.
 pub fn append_manifest(dir: &Path, entry: ManifestEntry) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let manifest_path = dir.join("nehir-manifest.json");
-    let lock_path = dir.join(".nehir-manifest.lock");
-    let lock = OpenOptions::new().create(true).read(true).write(true).truncate(false).open(&lock_path)?;
+    let lock = File::open(dir)?;
     lock.lock_exclusive()?;
-    let res = (|| {
-        let mut doc: ManifestFile = match std::fs::read(&manifest_path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => ManifestFile { version: 1, items: Vec::new() },
-            Err(e) => return Err(e),
-        };
-        doc.version = 1;
-        if let Some(existing) = doc.items.iter_mut().find(|i| i.path == entry.path) {
-            *existing = entry;
-        } else {
-            doc.items.push(entry);
-        }
-        let data = serde_json::to_vec_pretty(&doc)?;
-        write_atomic(&manifest_path, &data, 0o644)
-    })();
-    let _ = lock.unlock();
-    let _ = std::fs::remove_file(&lock_path);
-    res.map(|_| manifest_path)
+    let mut doc: ManifestFile = match std::fs::read(&manifest_path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|e| std::io::Error::other(format!("{}: {e}", manifest_path.display())))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => ManifestFile::default(),
+        Err(e) => return Err(e),
+    };
+    doc.version = 1;
+    if let Some(existing) = doc.items.iter_mut().find(|i| i.path == entry.path) {
+        *existing = entry;
+    } else {
+        doc.items.push(entry);
+    }
+    write_atomic(&manifest_path, &serde_json::to_vec_pretty(&doc)?, 0o644)?;
+    Ok(manifest_path)
 }
 
 #[cfg(test)]

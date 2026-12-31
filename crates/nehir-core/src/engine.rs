@@ -138,6 +138,10 @@ pub enum Outcome {
 /// çoğullar; bu da çok bağlantılı indirmenin amacını (her bağlantı kendi TCP penceresiyle ve sunucunun
 /// bağlantı başına sınırlamasından bağımsız hız alır) ortadan kaldırır.
 pub fn build_client() -> Result<Client, reqwest::Error> {
+    client_builder().build()
+}
+
+pub fn client_builder() -> reqwest::ClientBuilder {
     Client::builder()
         .http1_only()
         .connect_timeout(Duration::from_secs(20))
@@ -147,13 +151,16 @@ pub fn build_client() -> Result<Client, reqwest::Error> {
         .tcp_nodelay(true)
         .tcp_keepalive(Some(Duration::from_secs(30)))
         .redirect(reqwest::redirect::Policy::limited(10))
-        .build()
 }
 
 /// HTTP/2 konuşabilen istemci. Protokol TLS (ALPN) ile anlaşılır; sunucu desteklemiyorsa HTTP/1.1 kullanılır.
 /// Bir sunucuya tek bağlantı açar ve parçaları onun içinde ayrı akışlar olarak ister: bağlantı sayısını
 /// sınırlayan sunucularda işe yarar.
 pub fn build_client_h2() -> Result<Client, reqwest::Error> {
+    h2_builder().build()
+}
+
+pub fn h2_builder() -> reqwest::ClientBuilder {
     Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .pool_max_idle_per_host(8)
@@ -164,7 +171,6 @@ pub fn build_client_h2() -> Result<Client, reqwest::Error> {
         .http2_keep_alive_interval(Some(Duration::from_secs(20)))
         .http2_keep_alive_timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::limited(10))
-        .build()
 }
 
 fn protocol_code(v: reqwest::Version) -> u8 {

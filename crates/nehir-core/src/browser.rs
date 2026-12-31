@@ -13,7 +13,7 @@ use chromiumoxide::cdp::browser_protocol::emulation::{
     MediaFeature, SetDeviceMetricsOverrideParams, SetEmulatedMediaParams,
 };
 use chromiumoxide::cdp::browser_protocol::fetch::{
-    EnableParams as FetchEnableParams, EventRequestPaused, FailRequestParams, FulfillRequestParams,
+    EnableParams as FetchEnableParams, EventRequestPaused, FailRequestParams,
     ContinueRequestParams, RequestPattern, RequestStage,
 };
 use chromiumoxide::cdp::browser_protocol::network::ErrorReason;
@@ -24,7 +24,9 @@ use chromiumoxide::page::Page;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
@@ -80,12 +82,63 @@ struct RunningBrowser {
     handler_task: tokio::task::JoinHandle<()>,
 }
 
+impl RunningBrowser {
+    async fn stop(mut self) {
+        // A crashed browser never answers `close`; do not wait for it forever.
+        let closed = tokio::time::timeout(Duration::from_secs(5), async {
+            let _ = self.browser.close().await;
+            let _ = self.browser.wait().await;
+        })
+        .await;
+        if closed.is_err() {
+            let _ = self.browser.kill().await;
+        }
+        self.handler_task.abort();
+    }
+}
+
 /// Lazy, idle-evicting headless Chromium pool.
 #[derive(Clone)]
 pub struct BrowserPool {
     inner: Arc<Mutex<Option<RunningBrowser>>>,
     custom_path: Arc<Mutex<String>>,
     idle_timeout: Duration,
+    active: Arc<AtomicUsize>,
+}
+
+/// An open tab. Closes itself when dropped, including when the tool call is cancelled.
+struct Tab {
+    page: Page,
+    active: Arc<AtomicUsize>,
+    closed: bool,
+}
+
+impl std::ops::Deref for Tab {
+    type Target = Page;
+    fn deref(&self) -> &Page {
+        &self.page
+    }
+}
+
+impl Tab {
+    async fn close(mut self) {
+        let _ = self.page.clone().close().await;
+        self.closed = true;
+    }
+}
+
+impl Drop for Tab {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::SeqCst);
+        if !self.closed {
+            let page = self.page.clone();
+            if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                rt.spawn(async move {
+                    let _ = page.close().await;
+                });
+            }
+        }
+    }
 }
 
 impl Default for BrowserPool {
@@ -100,6 +153,7 @@ impl BrowserPool {
             inner: Arc::new(Mutex::new(None)),
             custom_path: Arc::new(Mutex::new(custom_path.into())),
             idle_timeout,
+            active: Arc::default(),
         };
         pool.spawn_reaper();
         pool
@@ -111,20 +165,18 @@ impl BrowserPool {
 
     fn spawn_reaper(&self) {
         let inner = self.inner.clone();
+        let active = self.active.clone();
         let timeout = self.idle_timeout;
         let check_every = (timeout / 4).clamp(Duration::from_secs(1), Duration::from_secs(15));
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(check_every).await;
                 let mut guard = inner.lock().await;
-                let expired = guard
-                    .as_ref()
-                    .map(|rb| rb.last_used.elapsed() >= timeout)
-                    .unwrap_or(false);
+                let expired = active.load(Ordering::SeqCst) == 0
+                    && guard.as_ref().is_some_and(|rb| rb.last_used.elapsed() >= timeout);
                 if expired {
-                    if let Some(mut rb) = guard.take() {
-                        let _ = rb.browser.close().await;
-                        rb.handler_task.abort();
+                    if let Some(rb) = guard.take() {
+                        rb.stop().await;
                         tracing::debug!("closed idle headless chromium");
                     }
                 }
@@ -133,10 +185,8 @@ impl BrowserPool {
     }
 
     pub async fn shutdown(&self) {
-        let mut guard = self.inner.lock().await;
-        if let Some(mut rb) = guard.take() {
-            let _ = rb.browser.close().await;
-            rb.handler_task.abort();
+        if let Some(rb) = self.inner.lock().await.take() {
+            rb.stop().await;
         }
     }
 
@@ -144,40 +194,39 @@ impl BrowserPool {
         self.inner.lock().await.is_some()
     }
 
-    async fn open_page(&self, allow_localhost: bool) -> Result<Page, String> {
+    async fn open_page(&self, allow_localhost: bool) -> Result<Tab, String> {
         let custom = self.custom_path.lock().await.clone();
         let mut guard = self.inner.lock().await;
 
         let need_restart = match guard.as_ref() {
-            Some(rb) => rb.allow_localhost != allow_localhost,
+            Some(rb) => rb.allow_localhost != allow_localhost || rb.handler_task.is_finished(),
             None => true,
         };
         if need_restart {
-            if let Some(mut old) = guard.take() {
-                let _ = old.browser.close().await;
-                old.handler_task.abort();
+            if let Some(old) = guard.take() {
+                old.stop().await;
             }
             let exe = locate_chromium(&custom).ok_or("chromium/chrome binary not found")?;
             let profile = tempfile::Builder::new()
                 .prefix("nehir-cdp-")
                 .tempdir()
                 .map_err(|e| e.to_string())?;
+            // chromiumoxide adds the leading dashes itself.
             let cfg = BrowserConfig::builder()
                 .chrome_executable(exe)
                 .user_data_dir(profile.path())
                 .new_headless_mode()
-                .arg("--disable-gpu")
-                .arg("--disable-dev-shm-usage")
-                .arg("--hide-scrollbars")
-                .arg("--mute-audio")
-                .arg("--no-first-run")
-                .arg("--no-default-browser-check")
-                .arg("--disable-extensions")
-                .arg("--disable-background-networking")
-                .arg("--disable-sync")
                 .disable_default_args()
-                .arg("--remote-debugging-port=0")
-                .arg(format!("--user-data-dir={}", profile.path().display()))
+                .arg("disable-gpu")
+                .arg("disable-dev-shm-usage")
+                .arg("hide-scrollbars")
+                .arg("mute-audio")
+                .arg("no-first-run")
+                .arg("no-default-browser-check")
+                .arg("disable-extensions")
+                .arg("disable-background-networking")
+                .arg("disable-sync")
+                .arg(("password-store", "basic"))
                 .window_size(1920, 1080)
                 .build()
                 .map_err(|e| format!("chromium config failed: {e}"))?;
@@ -201,18 +250,20 @@ impl BrowserPool {
             });
         }
 
-        let rb = guard.as_mut().unwrap();
+        let rb = guard.as_mut().ok_or("chromium not running")?;
         rb.last_used = Instant::now();
         let page = rb
             .browser
             .new_page("about:blank")
             .await
             .map_err(|e| format!("new_page failed: {e}"))?;
+        self.active.fetch_add(1, Ordering::SeqCst);
+        let tab = Tab { page, active: self.active.clone(), closed: false };
         drop(guard);
 
         // Enable SSRF request interception on the page
-        install_request_guard(&page, allow_localhost).await?;
-        Ok(page)
+        install_request_guard(&tab, allow_localhost).await?;
+        Ok(tab)
     }
 
     async fn touch(&self) {
@@ -228,24 +279,37 @@ async fn install_request_guard(page: &Page, allow_localhost: bool) -> Result<(),
         .await
         .map_err(|e| format!("cdp listener failed: {e}"))?;
     let page_clone = page.clone();
+    // Resolve each host once per tab: names pointing at private addresses are blocked too.
+    let checked: Arc<Mutex<HashMap<String, bool>>> = Arc::default();
     tokio::spawn(async move {
         while let Some(ev) = paused.next().await {
-            let url = ev.request.url.as_str();
-            let req_id = ev.request_id.clone();
-            let allowed = if url.starts_with("data:") || url.starts_with("blob:") || url == "about:blank" {
-                true
-            } else {
-                validate_url_syntax(url, allow_localhost).is_ok()
-            };
-            if allowed {
-                let _ = page_clone.execute(ContinueRequestParams::new(req_id)).await;
-            } else {
-                let _ = page_clone
-                    .execute(FailRequestParams::new(req_id, ErrorReason::BlockedByClient))
-                    .await;
-                // Avoid unhandled fulfill warnings
-                let _ = FulfillRequestParams::builder;
-            }
+            let page = page_clone.clone();
+            let checked = checked.clone();
+            tokio::spawn(async move {
+                let url = ev.request.url.as_str();
+                let allowed = if url.starts_with("data:") || url.starts_with("blob:") || url == "about:blank" {
+                    true
+                } else if let Ok(parsed) = validate_url_syntax(url, allow_localhost) {
+                    let host = parsed.host_str().unwrap_or("").to_string();
+                    let known = checked.lock().await.get(&host).copied();
+                    match known {
+                        Some(ok) => ok,
+                        None => {
+                            let ok = validate_public_url(url, allow_localhost).await.is_ok();
+                            checked.lock().await.insert(host, ok);
+                            ok
+                        }
+                    }
+                } else {
+                    false
+                };
+                let req_id = ev.request_id.clone();
+                if allowed {
+                    let _ = page.execute(ContinueRequestParams::new(req_id)).await;
+                } else {
+                    let _ = page.execute(FailRequestParams::new(req_id, ErrorReason::BlockedByClient)).await;
+                }
+            });
         }
     });
 
@@ -329,6 +393,9 @@ pub struct ElementScreenshotOpts {
     pub context: Option<String>,
     #[serde(default = "default_padding")]
     pub padding_px: u32,
+    /// Tallest region to capture, in CSS pixels (default: 1.5 × viewport height).
+    #[serde(default)]
+    pub max_height: Option<u32>,
 }
 
 fn default_padding() -> u32 {
@@ -348,19 +415,38 @@ pub struct ScreenshotResult {
     pub sha256: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub matched_selector: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The target was taller than `max_height` and only its top part was captured.
+    pub clipped: bool,
 }
 
 const CLEAN_CSS: &str = r#"
-[class*="cookie" i], [id*="cookie" i], [class*="consent" i], [id*="consent" i],
-[class*="gdpr" i], [id*="onetrust" i], #CybotCookiebotDialog, .cc-window,
-[aria-label*="cookie" i][role="dialog"] {
+:is([class*="cookie" i], [id*="cookie" i], [class*="consent" i], [id*="consent" i],
+    [class*="gdpr" i], [id*="onetrust" i], #CybotCookiebotDialog, .cc-window,
+    [aria-label*="cookie" i][role="dialog"]):not(html):not(body):not(main):not(#__next):not(#root) {
     display: none !important;
     visibility: hidden !important;
     opacity: 0 !important;
 }
 "#;
 
-async fn prepare_page(page: &Page, opts: &ScreenshotOpts) -> Result<(u32, u32, f64, String), String> {
+/// Scrolls through the page so lazy-loaded images and reveal animations are rendered.
+const SCROLL_JS: &str = r#"new Promise(async (resolve) => {
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    const step = Math.max(400, window.innerHeight * 0.8);
+    for (let y = 0, i = 0; y < document.documentElement.scrollHeight && i < 60; y += step, i++) {
+        window.scrollTo({ top: y, behavior: 'instant' });
+        await sleep(80);
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    const pending = [...document.images].filter(i => !i.complete).map(i => new Promise(r => { i.onload = i.onerror = r; }));
+    await Promise.race([Promise.all(pending), sleep(3000)]);
+    await sleep(200);
+    resolve(true);
+})"#;
+
+async fn prepare_page(page: &Page, opts: &ScreenshotOpts, scroll: bool) -> Result<(u32, u32, f64, String), String> {
     let (w, h, dpr, mobile) = opts.resolved_viewport();
     let theme = match opts.theme.as_deref().map(|s| s.to_ascii_lowercase()).as_deref() {
         Some("dark") => "dark".to_string(),
@@ -449,6 +535,10 @@ async fn prepare_page(page: &Page, opts: &ScreenshotOpts) -> Result<(u32, u32, f
         let _ = page.evaluate(js).await;
     }
 
+    if scroll {
+        let _ = tokio::time::timeout(Duration::from_secs(15), page.evaluate(SCROLL_JS)).await;
+    }
+
     let extra_wait = opts.wait_ms.unwrap_or(250).min(15_000);
     if extra_wait > 0 {
         tokio::time::sleep(Duration::from_millis(extra_wait)).await;
@@ -472,7 +562,8 @@ pub async fn screenshot_webpage(
 ) -> Result<ScreenshotResult, String> {
     let page = pool.open_page(opts.allow_localhost).await?;
     let res = async {
-        let (_w, _h, _dpr, theme) = prepare_page(&page, &opts).await?;
+        let (_w, _h, _dpr, theme) = prepare_page(&page, &opts, opts.full_page).await?;
+        let title = page.get_title().await.ok().flatten().filter(|t| !t.trim().is_empty());
         let (fmt, ext) = screenshot_format(opts.format.as_deref());
         let mut builder = CaptureScreenshotParams::builder()
             .format(fmt.clone())
@@ -501,13 +592,79 @@ pub async fn screenshot_webpage(
             full_page: opts.full_page,
             sha256,
             matched_selector: None,
+            title,
+            clipped: false,
         })
     }
     .await;
-    let _ = page.close().await;
+    page.close().await;
     pool.touch().await;
     res
 }
+
+/// Finds the region to capture. For headings, "section" means the heading plus the text that
+/// belongs to it, never the whole `article`/`main` around it.
+const TARGET_JS: &str = r#"(args) => {
+    const HEADING = /^H[1-6]$/;
+    const rectOf = (els) => {
+        const rs = els.map(e => e.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0);
+        if (!rs.length) return null;
+        const x = Math.min(...rs.map(r => r.left)), y = Math.min(...rs.map(r => r.top));
+        const w = Math.max(...rs.map(r => r.right)) - x, hh = Math.max(...rs.map(r => r.bottom)) - y;
+        return { x: x + window.scrollX, y: y + window.scrollY, width: w, height: hh };
+    };
+    let found = null;
+    if (args.selector) {
+        found = document.querySelector(args.selector);
+    } else {
+        const folds = [s => s.toLowerCase(), s => s.toLocaleLowerCase('tr')];
+        const norm = (s, f) => f(s.normalize('NFC').replace(/\s+/g, ' '));
+        const visible = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+        // Headings first, then the smallest element whose text contains the phrase.
+        const groups = ['h1,h2,h3,h4,h5,h6', 'p,li,figcaption,caption,th,td,blockquote,pre,summary,dt,dd', 'a,span,strong,em,b,button,div'];
+        for (const f of folds) {
+            const needle = norm(args.needle, f);
+            for (const group of groups) {
+                const hits = [...document.body.querySelectorAll(group)].filter(e => norm(e.textContent || '', f).includes(needle) && visible(e));
+                found = hits.find(e => !hits.some(o => o !== e && e.contains(o))) || null;
+                if (found) break;
+            }
+            if (found) break;
+        }
+    }
+    if (!found) return { missing: true };
+    let parts = [found];
+    if (!args.selector && args.mode === 'section') {
+        const heading = found.closest('h1,h2,h3,h4,h5,h6');
+        const fits = (e) => e && e.getBoundingClientRect().height <= args.maxHeight;
+        if (heading) {
+            const level = Number(heading.tagName[1]);
+            // Climb out of wrappers that hold only the heading (common in CMS markup).
+            let anchor = heading;
+            // Such wrappers may also carry a few words of their own (an "edit" link).
+            const bare = heading.textContent.trim().length + 60;
+            while (anchor.parentElement && !anchor.parentElement.matches('body, main, article') && anchor.parentElement.textContent.trim().length <= bare) anchor = anchor.parentElement;
+            parts = [anchor];
+            for (let n = anchor.nextElementSibling; n; n = n.nextElementSibling) {
+                const next = n.matches('h1,h2,h3,h4,h5,h6') ? n : n.querySelector('h1,h2,h3,h4,h5,h6');
+                if (next && Number(next.tagName[1]) <= level) break;
+                const r = rectOf([...parts, n]);
+                if (r && r.height > args.maxHeight) break;
+                parts.push(n);
+            }
+        } else {
+            const block = found.closest('figure, table, pre, blockquote, li, section, article');
+            if (fits(block)) parts = [block];
+            else if (found.parentElement !== document.body && fits(found.parentElement)) parts = [found.parentElement];
+        }
+    }
+    // Reveal it inside scrolling containers, then put the page itself back at the top: sticky
+    // bars would otherwise be painted over the target.
+    parts[0].scrollIntoView({ block: 'start', behavior: 'instant' });
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    const r = rectOf(parts);
+    return r ? { ...r, tag: parts[0].tagName.toLowerCase() } : { x: 0, y: 0, width: 0, height: 0 };
+}"#;
 
 pub async fn screenshot_element(
     pool: &BrowserPool,
@@ -521,66 +678,24 @@ pub async fn screenshot_element(
     }
     let page = pool.open_page(opts.base.allow_localhost).await?;
     let res = async {
-        let (_w, _h, dpr, theme) = prepare_page(&page, &opts.base).await?;
-        let pad = opts.padding_px as f64;
-        let ctx_mode = opts.context.as_deref().unwrap_or("element").to_ascii_lowercase();
+        let (_w, h, _dpr, theme) = prepare_page(&page, &opts.base, true).await?;
+        let pad = opts.padding_px.min(400) as f64;
+        let ctx_mode = opts.context.as_deref().unwrap_or("section").to_ascii_lowercase();
+        let max_h = opts.max_height.map(f64::from).unwrap_or(f64::from(h) * 1.5).clamp(100.0, 12_000.0);
+        let args = serde_json::json!({
+            "selector": opts.selector.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            "needle": opts.text.as_deref().unwrap_or("").trim(),
+            "mode": ctx_mode,
+            "maxHeight": max_h,
+        });
+        let rect_val: serde_json::Value = page
+            .evaluate(format!("({TARGET_JS})({args})"))
+            .await
+            .map_err(|e| e.to_string())?
+            .into_value()
+            .map_err(|e| e.to_string())?;
 
-        let rect_val: serde_json::Value = if let Some(sel) = opts.selector.as_deref().filter(|s| !s.trim().is_empty()) {
-            let js = format!(
-                r#"(() => {{
-                    const el = document.querySelector({});
-                    if (!el) return null;
-                    el.scrollIntoView({{ block: 'center', behavior: 'instant' }});
-                    const r = el.getBoundingClientRect();
-                    return {{ x: r.x + window.scrollX, y: r.y + window.scrollY, width: r.width, height: r.height, tag: el.tagName.toLowerCase() }};
-                }})()"#,
-                serde_json::to_string(sel).unwrap()
-            );
-            page.evaluate(js)
-                .await
-                .map_err(|e| e.to_string())?
-                .into_value()
-                .map_err(|e| e.to_string())?
-        } else {
-            let needle = opts.text.as_deref().unwrap_or("").trim();
-            let js = format!(
-                r#"(() => {{
-                    const needle = {}.toLowerCase();
-                    const ctxMode = {};
-                    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-                    let best = null;
-                    while (walker.nextNode()) {{
-                        const node = walker.currentNode;
-                        if (!node.nodeValue || !node.nodeValue.toLowerCase().includes(needle)) continue;
-                        const el = node.parentElement;
-                        if (!el) continue;
-                        const r = el.getBoundingClientRect();
-                        if (r.width === 0 || r.height === 0) continue;
-                        best = el;
-                        break;
-                    }}
-                    if (!best) return null;
-                    let target = best;
-                    if (ctxMode === 'section') {{
-                        const block = best.closest('article, section, figure, table, pre, blockquote, main, li, [role="region"]');
-                        if (block) target = block;
-                        else if (best.parentElement && best.parentElement !== document.body) target = best.parentElement;
-                    }}
-                    target.scrollIntoView({{ block: 'center', behavior: 'instant' }});
-                    const r = target.getBoundingClientRect();
-                    return {{ x: r.x + window.scrollX, y: r.y + window.scrollY, width: r.width, height: r.height, tag: target.tagName.toLowerCase() }};
-                }})()"#,
-                serde_json::to_string(needle).unwrap(),
-                serde_json::to_string(&ctx_mode).unwrap()
-            );
-            page.evaluate(js)
-                .await
-                .map_err(|e| e.to_string())?
-                .into_value()
-                .map_err(|e| e.to_string())?
-        };
-
-        if rect_val.is_null() {
+        if rect_val["missing"] == true {
             return Err("target element or text not found on page".into());
         }
         let rx = rect_val.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -591,12 +706,14 @@ pub async fn screenshot_element(
             return Err("target element has zero size".into());
         }
 
+        let clipped = rh > max_h;
         let clip = Viewport {
             x: (rx - pad).max(0.0),
             y: (ry - pad).max(0.0),
             width: rw + pad * 2.0,
-            height: rh + pad * 2.0,
-            scale: dpr,
+            height: rh.min(max_h) + pad * 2.0,
+            // The device scale factor is already applied by the viewport override.
+            scale: 1.0,
         };
         let (fmt, ext) = screenshot_format(opts.base.format.as_deref());
         let mut builder = CaptureScreenshotParams::builder()
@@ -633,10 +750,12 @@ pub async fn screenshot_element(
             full_page: false,
             sha256,
             matched_selector: matched,
+            title: None,
+            clipped,
         })
     }
     .await;
-    let _ = page.close().await;
+    page.close().await;
     pool.touch().await;
     res
 }
@@ -667,7 +786,7 @@ pub async fn extract_rendered_page(
             hide_selectors: Vec::new(),
             allow_localhost,
         };
-        let _ = prepare_page(&page, &opts).await?;
+        let _ = prepare_page(&page, &opts, true).await?;
         let val: serde_json::Value = page
             .evaluate(
                 r#"(() => {
@@ -797,7 +916,7 @@ pub async fn extract_rendered_page(
         })
     }
     .await;
-    let _ = page.close().await;
+    page.close().await;
     pool.touch().await;
     res
 }
@@ -946,6 +1065,7 @@ mod tests {
                 text: Some("Unique target phrase".into()),
                 context: Some("section".into()),
                 padding_px: 12,
+                max_height: None,
             },
             &el_p,
         )

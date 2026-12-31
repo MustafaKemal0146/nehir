@@ -2,6 +2,35 @@
 
 Biçim [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/), sürümleme [SemVer](https://semver.org/lang/tr/).
 
+## [2.1.0] — 2026-12-31
+
+### Nehir + MCP
+
+Yapay zekâ ajanları artık Nehir ile video arayıp indirebilir, kesit çıkarabilir ve web sayfalarının ekran görüntüsünü alabilir.
+
+- Yeni `nehir-mcp` sunucusu (21 araç): arama, video/ses/görsel indirme, ekran görüntüsü, storyboard, altyazı, kesme, dönüştürme ve kaynak manifesti.
+- Masaüstüne görsel toplama ve ajan indirmeleri pencereleri eklendi.
+- İzinli klasörlerin dışına yazma ve iç ağ adreslerine erişim engellenir; kullanıcının indirici ayarları ve çerezleri ajan indirmelerinde okunmaz.
+- Aynı anda çalışan ajanlar birbirinin kayıtlarını ve masaüstü ayarlarını ezmez.
+- Element ekran görüntüsü artık yalnız istenen bölümü alır; yapışkan menüler görüntüyü kapatmaz.
+- `--allow-dir` ile kurulan sunucu artık başlıyor.
+- Önbellekten gelen dosya istenen klasöre konur.
+- Eklenti, tahmin ettiği yüksek çözünürlüklü adres açılmazsa sayfadaki görseli indirir.
+- Yerel kurulum paketi ve güncelleyici `nehir-mcp` dosyasını da kurar.
+
+### Nehir + MCP (English)
+
+AI agents can now search and download videos, cut clips and screenshot web pages with Nehir.
+
+- New `nehir-mcp` server (21 tools): search, video/audio/image downloads, screenshots, storyboards, subtitles, trimming, conversion and source manifests.
+- The desktop app gained image collector and agent downloads windows.
+- Writes outside allowed folders and requests to internal network addresses are blocked; agent downloads never read your downloader config or cookies.
+- Agents running side by side no longer overwrite each other or the desktop settings.
+- Element screenshots capture just the requested section, without sticky bars over it.
+- Servers installed with `--allow-dir` now start; cached files are placed in the requested folder.
+- The extension falls back to the page's own image when its high-resolution guess fails.
+- The local installer and updater also install `nehir-mcp`.
+
 ## [2.0.1] — 2026-12-28
 
 ### Video oynatıcısında otomatik indirme düğmesi

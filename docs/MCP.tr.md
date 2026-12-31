@@ -93,6 +93,7 @@ Yalnızca loopback adresine bağlanır ve üretilen `Authorization: Bearer <toke
 | Keşif | `collect_page_media` | Tek çağrıda başlık, açıklama, görseller, videolar, bağlantılar ve opsiyonel ekran görüntüsü |
 | Keşif | `list_page_images` | Yüksek çözünürlük bulma, doğal piksel doğrulama, oran/format filtresi, sayfalama |
 | Keşif | `list_page_videos` | Gömülü oynatıcılar, HLS/DASH akışları ve `yt-dlp` bilgisi |
+| Keşif | `search_videos` | YouTube’da kelimeyle arama (adres, başlık, kanal, süre); bir şey indirmez |
 | Keşif | `get_media_info` | Uzak URL veya yetkili yerel dosya analizi |
 | İndirme | `download_video` | Nehir + `yt-dlp` ile video indirme (`wait=true|false`, önbellekli) |
 | İndirme | `download_audio` | Ses çıkarma (`mp3`, `wav`, `flac`, `m4a`) |

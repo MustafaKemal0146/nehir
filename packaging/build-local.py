@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as name:
     stage = Path(name)
     app = stage / 'app'
     app.mkdir()
-    for binary in ['nehir', 'nehir-native-host']:
+    for binary in ['nehir', 'nehir-native-host', 'nehir-mcp']:
         shutil.copyfile(root / 'target/release' / binary, app / binary)
     shutil.copyfile(root / 'assets/nehir-256.png', app / 'nehir.png')
     shutil.copyfile(root / 'packaging/org.nehir.app.desktop', app / 'org.nehir.app.desktop')

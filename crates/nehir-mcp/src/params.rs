@@ -45,6 +45,8 @@ pub struct AssetResponse {
     pub manifest_path: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -114,6 +116,14 @@ pub struct ListPageVideosParams {
     #[schemars(description = "Also probe the page URL with yt-dlp (default true).")]
     pub probe_ytdlp: Option<bool>,
     #[schemars(description = "Max video items to return (default 20).")]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SearchVideosParams {
+    #[schemars(description = "Words to search for on YouTube.")]
+    pub query: String,
+    #[schemars(description = "How many results (default 8, max 25).")]
     pub limit: Option<usize>,
 }
 
@@ -277,10 +287,12 @@ pub struct ScreenshotElementParams {
     pub selector: Option<String>,
     #[schemars(description = "Visible text phrase to locate and capture (provide selector or text).")]
     pub text: Option<String>,
-    #[schemars(description = "When matching text: 'element' or 'section' (enclosing block, default 'section').")]
+    #[schemars(description = "When matching text: 'element' or 'section' (a heading with its own text, or the enclosing block; default 'section').")]
     pub context: Option<String>,
     #[schemars(description = "Padding in pixels around captured region (default 16).")]
     pub padding_px: Option<u32>,
+    #[schemars(description = "Tallest region to capture in CSS pixels (default 1.5 x viewport height).")]
+    pub max_height: Option<u32>,
     #[schemars(description = "Viewport preset: 1080p, 4k, mobile, or social.")]
     pub preset: Option<String>,
     #[schemars(description = "Custom viewport width in pixels.")]

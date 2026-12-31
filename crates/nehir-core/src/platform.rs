@@ -94,6 +94,35 @@ impl ProcessTree {
     }
 }
 
+/// Runs a command in its own process group with a deadline. If the deadline passes, or the caller
+/// drops the future (request cancelled), the whole group (yt-dlp → ffmpeg, deno) is killed.
+pub async fn run_group(mut cmd: tokio::process::Command, timeout: std::time::Duration) -> Result<std::process::Output, String> {
+    struct Guard(Option<u32>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            if let Some(pid) = self.0 {
+                unsafe {
+                    libc::kill(-(pid as i32), libc::SIGKILL);
+                }
+            }
+        }
+    }
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .env("PYTHONIOENCODING", "utf-8")
+        .kill_on_drop(true);
+    isolate_command(&mut cmd);
+    let child = cmd.spawn().map_err(|e| format!("process start failed: {e}"))?;
+    let mut guard = Guard(child.id());
+    let out = tokio::time::timeout(timeout, child.wait_with_output())
+        .await
+        .map_err(|_| format!("timed out after {}s", timeout.as_secs()))?
+        .map_err(|e| e.to_string())?;
+    guard.0 = None;
+    Ok(out)
+}
+
 // ───────────────────────────── Kabuk işlemleri ─────────────────────────────
 
 fn quiet(cmd: &mut std::process::Command) -> &mut std::process::Command {
@@ -113,18 +142,18 @@ pub fn reveal_path(path: &Path) -> Result<(), String> {
 
 /// Bilgisayarı uykuya alır.
 pub fn suspend() -> bool {
-    return quiet(std::process::Command::new("systemctl").arg("suspend"))
+    quiet(std::process::Command::new("systemctl").arg("suspend"))
         .status()
         .map(|s| s.success())
-        .unwrap_or(false);
+        .unwrap_or(false)
 }
 
 /// Bilgisayarı kapatır.
 pub fn power_off() -> bool {
-    return quiet(std::process::Command::new("systemctl").arg("poweroff"))
+    quiet(std::process::Command::new("systemctl").arg("poweroff"))
         .status()
         .map(|s| s.success())
-        .unwrap_or(false);
+        .unwrap_or(false)
 }
 
 pub fn locale_var(key: &str) -> Option<String> {

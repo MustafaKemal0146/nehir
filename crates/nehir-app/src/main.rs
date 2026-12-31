@@ -944,16 +944,20 @@ fn open_agent_folder(path: String) -> Res<()> {
     }
 }
 
+// Async: these spawn other programs (versions, agent CLIs) and must not freeze the window.
 #[tauri::command]
-fn mcp_status(state: State<AppState>) -> nehir_core::mcp_cfg::DoctorReport {
-    let paths = Paths::default_dirs();
+async fn mcp_status(state: State<'_, AppState>) -> Res<nehir_core::mcp_cfg::DoctorReport> {
     let settings = state.downloads.settings();
-    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    nehir_core::mcp_cfg::doctor(&paths, &settings, &home)
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        nehir_core::mcp_cfg::doctor(&Paths::default_dirs(), &settings, &home)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn mcp_install(target: String) -> Res<nehir_core::mcp_cfg::InstallResult> {
+async fn mcp_install(target: String) -> Res<nehir_core::mcp_cfg::InstallResult> {
     let t = nehir_core::mcp_cfg::AgentTarget::parse(&target).ok_or("geçersiz ajan")?;
     let home = dirs::home_dir().ok_or("ev dizini bulunamadı")?;
     let cmd = nehir_core::mcp_cfg::locate_nehir_mcp_binary().to_string_lossy().into_owned();
@@ -962,7 +966,7 @@ fn mcp_install(target: String) -> Res<nehir_core::mcp_cfg::InstallResult> {
 }
 
 #[tauri::command]
-fn mcp_uninstall(target: String) -> Res<nehir_core::mcp_cfg::InstallResult> {
+async fn mcp_uninstall(target: String) -> Res<nehir_core::mcp_cfg::InstallResult> {
     let t = nehir_core::mcp_cfg::AgentTarget::parse(&target).ok_or("geçersiz ajan")?;
     let home = dirs::home_dir().ok_or("ev dizini bulunamadı")?;
     let r = nehir_core::mcp_cfg::uninstall_agent(t, &home, nehir_core::mcp_cfg::Scope::User, None, true);
@@ -983,18 +987,15 @@ async fn scan_page_images(
     formats: Vec<String>,
 ) -> Res<Vec<nehir_core::images::DiscoveredImage>> {
     nehir_core::security::validate_public_url(&url, false).await.map_err(|e| e.to_string())?;
-    let client = nehir_core::security::build_strict_no_redirect_client();
+    let client = nehir_core::security::build_strict_no_redirect_client(false);
     let (final_url, html) = nehir_core::images::fetch_page_html(&client, &url, false).await.map_err(|e| e.to_string())?;
     let extract = nehir_core::images::extract_images_from_html(&final_url, &html);
-    let mut probed = Vec::new();
+    // Images past the probe limit have unknown sizes and are not listed.
+    let mut probed = extract.images;
     let mut seen = std::collections::HashSet::new();
-    for img in extract.images {
-        let k = nehir_core::images::canonical_image_key(&img.url);
-        if !seen.insert(k) { continue; }
-        if probed.len() < 40 {
-            probed.push(nehir_core::images::resolve_best_image(&client, img, false, true).await);
-        }
-    }
+    probed.retain(|img| seen.insert(nehir_core::images::canonical_image_key(&img.url)));
+    probed.truncate(40);
+    let probed = nehir_core::images::resolve_best_images(&client, probed, false, true, 40).await;
     let filter = nehir_core::images::ImageFilter {
         min_width,
         min_height,

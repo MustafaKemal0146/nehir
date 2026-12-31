@@ -11,6 +11,8 @@ Use Nehir MCP whenever you need to gather, inspect, preview, screenshot, clip, o
 
 1. **Discover Before Downloading** — Always inspect a page with `collect_page_media` or `list_page_images` first, filter by natural resolution/aspect/format, and download only the assets you actually need.
 2. **Never Download Full Videos Just to Find a Clip** — Use `get_media_info`, `get_subtitles`, and `extract_storyboard` (`3x3` / `4x4` / `5x5`) first. Inspect the timestamped storyboard image or subtitle cues to choose exact `[start_sec, end_sec]`, then call `download_video_segment`.
+   No URL yet? Call `search_videos` and prefer the vendor's own channel over re-uploads.
+   `search_videos` covers YouTube only; for X and other sites find the post URL first, then pass it to the download tools. X refuses headless page screenshots: capture `https://platform.twitter.com/embed/Tweet.html?id=<status id>` (width 600) instead. Always open a screenshot before using it: a robot check or a still-loading page also reports success.
 3. **Always Verify Natural Resolution** — `list_page_images` probes headers to verify real pixel dimensions (`width × height`) and upgrades thumbnails (WordPress, Next.js `/_next/image`, Wikimedia, CDN resize params) when a strictly larger original exists.
 4. **Stay Inside Authorized Directories** — Write outputs only inside user-configured allowed directories (`nehir mcp doctor` lists them). Existing files are never overwritten unless `overwrite: true` is explicitly passed.
 5. **Preserve Attribution** — Pass `write_manifest: true` on media tools to append source URL, page title, dimensions, duration, SHA-256, timestamp, and agent name into `nehir-manifest.json` inside the output directory.

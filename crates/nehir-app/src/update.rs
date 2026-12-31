@@ -76,6 +76,10 @@ fn install_local(dir: &std::path::Path, package: &[u8]) -> std::io::Result<bool>
     let previous = dir.join("nehir.old");
     let _ = std::fs::remove_file(&previous);
     std::fs::hard_link(dir.join("nehir"), &previous)?;
+    // Archives from before the MCP server do not carry it.
+    if new.join("nehir-mcp").is_file() {
+        std::fs::rename(new.join("nehir-mcp"), dir.join("nehir-mcp"))?;
+    }
     for file in ["nehir.png", "nehir-native-host", "nehir"] {
         std::fs::rename(new.join(file), dir.join(file))?;
     }
@@ -255,6 +259,10 @@ fn local_update_swaps_files() {
         assert_eq!(std::fs::read_to_string(dir.join(file)).unwrap(), "new");
     }
     assert_eq!(std::fs::read_to_string(dir.join("nehir.old")).unwrap(), "old");
+    std::fs::write(src.join("nehir-mcp"), "mcp").unwrap();
+    assert!(Command::new("/usr/bin/tar").arg("-czf").arg(&archive).arg("-C").arg(&src).arg(".").status().unwrap().success());
+    assert!(install_local(&dir, &std::fs::read(&archive).unwrap()).unwrap());
+    assert_eq!(std::fs::read_to_string(dir.join("nehir-mcp")).unwrap(), "mcp");
     assert!(!install_local(&dir, b"broken").unwrap_or(false));
     assert_eq!(std::fs::read_to_string(dir.join("nehir")).unwrap(), "new");
 }

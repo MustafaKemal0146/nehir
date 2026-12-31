@@ -184,7 +184,7 @@ pub fn normalize_format(raw: &str) -> String {
 
 pub fn format_from_url(raw: &str) -> Option<String> {
     let parsed = Url::parse(raw).ok()?;
-    let seg = parsed.path_segments()?.last()?;
+    let seg = parsed.path_segments()?.next_back()?;
     let ext = seg.rsplit_once('.')?.1.to_ascii_lowercase();
     let norm = normalize_format(&ext);
     SUPPORTED_FORMATS.contains(&norm.as_str()).then_some(norm)
@@ -224,7 +224,7 @@ fn resolve_http_url(base: &Url, raw: &str) -> Option<String> {
 pub fn pick_best_srcset(base: &Url, srcset: &str) -> Option<String> {
     let mut best: Option<(f64, String)> = None;
     for part in srcset.split(',') {
-        let mut tokens = part.trim().split_whitespace();
+        let mut tokens = part.split_whitespace();
         let Some(raw_url) = tokens.next() else { continue };
         let Some(url) = resolve_http_url(base, raw_url) else { continue };
         let weight = match tokens.next() {
@@ -329,7 +329,7 @@ pub fn extract_images_from_html(page_url: &str, html: &str) -> PageExtract {
         .select(&sel(r#"meta[property="og:description"], meta[name="description"]"#))
         .next()
         .and_then(|e| e.value().attr("content"))
-        .map(|s| s.trim().to_string())
+        .map(|s| s.trim().chars().take(400).collect::<String>())
         .filter(|s| !s.is_empty());
 
     let site_name = doc
@@ -347,7 +347,7 @@ pub fn extract_images_from_html(page_url: &str, html: &str) -> PageExtract {
         images.push(DiscoveredImage {
             url,
             original_url: None,
-            alt: alt.map(|a| a.trim().to_string()).filter(|a| !a.is_empty()),
+            alt: alt.map(|a| a.trim().chars().take(120).collect::<String>()).filter(|a| !a.is_empty()),
             format: fmt,
             width,
             height,
@@ -691,7 +691,7 @@ pub async fn probe_image_remote(
     };
 
     if !resp.status().is_success() {
-        return Err(SecurityError::InvalidUrl(format!("http {}", resp.status().as_u16())));
+        return Err(SecurityError::Http(resp.status().as_u16()));
     }
     let ct = resp
         .headers()
@@ -805,7 +805,7 @@ pub async fn fetch_page_html(
         break (r, url);
     };
     if !resp.status().is_success() {
-        return Err(SecurityError::InvalidUrl(format!("http {}", resp.status().as_u16())));
+        return Err(SecurityError::Http(resp.status().as_u16()));
     }
     let mut buf = Vec::new();
     let mut r = resp;
@@ -856,6 +856,11 @@ pub fn filter_and_dedupe(images: Vec<DiscoveredImage>, filter: &ImageFilter) -> 
 }
 
 /// Computes an 8×8 perceptual difference hash (dHash) for near-duplicate detection.
+pub fn is_near_duplicate(a: (u64, f64), b: (u64, f64)) -> bool {
+    // A flat image hashes to 0 and says nothing about its content.
+    a.0 != 0 && hamming_distance(a.0, b.0) <= 2 && (a.1 - b.1).abs() < 0.02
+}
+
 pub fn perceptual_dhash(bytes: &[u8]) -> Option<u64> {
     let img = image::load_from_memory(bytes).ok()?;
     let small = img.grayscale().resize_exact(9, 8, image::imageops::FilterType::Triangle).to_luma8();
@@ -893,6 +898,28 @@ pub struct DownloadedImage {
     pub upscaled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dhash: Option<u64>,
+}
+
+/// Probes up to `max_probe` distinct images, eight at a time, keeping page order.
+pub async fn resolve_best_images(
+    client: &reqwest::Client,
+    images: Vec<DiscoveredImage>,
+    allow_localhost: bool,
+    upscale: bool,
+    max_probe: usize,
+) -> Vec<DiscoveredImage> {
+    use futures_util::StreamExt;
+    let mut seen = std::collections::HashSet::new();
+    let mut unique: Vec<DiscoveredImage> =
+        images.into_iter().filter(|img| seen.insert(canonical_image_key(&img.url))).collect();
+    let rest = unique.split_off(max_probe.min(unique.len()));
+    let mut out: Vec<DiscoveredImage> = futures_util::stream::iter(unique)
+        .map(|img| resolve_best_image(client, img, allow_localhost, upscale))
+        .buffered(8)
+        .collect()
+        .await;
+    out.extend(rest);
+    out
 }
 
 /// Downloads a single image (with SSRF check, optional high-res upgrade, and optional format conversion).
@@ -953,7 +980,14 @@ pub async fn save_image_file(
     upscaled: bool,
 ) -> Result<DownloadedImage, String> {
     let (w, h, detected_fmt) = inspect_image_bytes(bytes, content_type, source_url);
-    let src_fmt = detected_fmt.unwrap_or_else(|| "bin".into());
+    // A 200 HTML error page must not be saved under an image name.
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]).trim_start().to_ascii_lowercase();
+    if head.starts_with("<!doctype html") || head.starts_with("<html") {
+        return Err("not an image: server returned an HTML page".into());
+    }
+    let src_fmt = detected_fmt
+        .filter(|f| SUPPORTED_FORMATS.contains(&f.as_str()) || matches!(f.as_str(), "bmp" | "ico" | "tiff"))
+        .ok_or("not a recognized image")?;
     let target_fmt = convert_to
         .map(normalize_format)
         .filter(|f| !f.is_empty() && *f != src_fmt);

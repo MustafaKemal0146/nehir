@@ -8,7 +8,7 @@
 //! - Subtitle / transcript extraction (`json`, `srt`, `text` with rolling dedupe & context cap)
 //! - Media format/codec/FPS conversion (`edit_friendly`, `compact`, `lossless`)
 
-use crate::platform::{exe_name, is_executable, isolate_command, ProcessTree};
+use crate::platform::{exe_name, is_executable, run_group};
 use crate::settings::Paths;
 use crate::video::{locate_deno, locate_ffmpeg, locate_ytdlp};
 use image::{Rgba, RgbaImage};
@@ -16,7 +16,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::time::Duration;
 use std::sync::OnceLock;
 use tokio::process::Command;
 
@@ -54,6 +54,82 @@ pub struct MediaMetadata {
     pub audio_codec: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+}
+
+const FFPROBE_TIMEOUT: Duration = Duration::from_secs(60);
+const FRAME_TIMEOUT: Duration = Duration::from_secs(60);
+const ENCODE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+/// yt-dlp for agents: never load the user's config files, which may enable browser cookies.
+fn ytdlp_command(paths: &Paths) -> Result<Command, String> {
+    let mut cmd = Command::new(locate_ytdlp("", paths).ok_or("yt-dlp not found")?);
+    cmd.args(["--ignore-config", "--no-playlist", "--no-warnings", "--no-colors"]);
+    if let Some(d) = locate_deno(paths) {
+        cmd.arg("--js-runtimes").arg(format!("deno:{}", d.display()));
+    }
+    Ok(cmd)
+}
+
+fn is_remote(input: &str) -> bool {
+    input.starts_with("http://") || input.starts_with("https://")
+}
+
+/// Adds `-i input`, restricted so that a playlist cannot jump between network and local files.
+fn ffmpeg_input(cmd: &mut Command, input: &str) {
+    let allowed = if is_remote(input) { "http,https,tcp,tls,crypto,data" } else { "file,crypto,data" };
+    cmd.args(["-protocol_whitelist", allowed, "-i", input]);
+}
+
+/// Runs FFmpeg into a temporary sibling and renames it over `output` only on success, so a failed
+/// or cancelled run never leaves a partial file and never destroys an existing one.
+async fn ffmpeg_to_file(mut cmd: Command, output: &Path, timeout: Duration, what: &str) -> Result<(), String> {
+    let dir = output.parent().ok_or("invalid output path")?;
+    tokio::fs::create_dir_all(dir).await.map_err(|e| e.to_string())?;
+    let ext = output.extension().and_then(|e| e.to_str()).unwrap_or("bin");
+    let tmp = tempfile::Builder::new()
+        .prefix(".nehir-")
+        .suffix(&format!(".{ext}"))
+        .tempfile_in(dir)
+        .map_err(|e| e.to_string())?
+        .into_temp_path();
+    cmd.arg(&tmp);
+    let out = run_group(cmd, timeout).await.map_err(|e| format!("ffmpeg {what} {e}"))?;
+    let written = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
+    if !out.status.success() || written == 0 {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("ffmpeg {what} failed: {}", err.lines().last().unwrap_or("no output")));
+    }
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)).map_err(|e| e.to_string())?;
+    tmp.persist(output).map_err(|e| e.to_string())
+}
+
+fn ffmpeg_command(ff: &Path) -> Command {
+    let mut cmd = Command::new(ff);
+    cmd.args(["-nostdin", "-hide_banner", "-y"]);
+    cmd
+}
+
+fn finite(values: &[f64]) -> Result<(), String> {
+    if values.iter().all(|v| v.is_finite() && *v >= 0.0) {
+        Ok(())
+    } else {
+        Err("timestamps must be finite and non-negative".into())
+    }
+}
+
+/// Direct media URLs are used as they are; page URLs are resolved through yt-dlp.
+pub async fn resolve_media_input(paths: &Paths, input: &str) -> Result<String, String> {
+    if !is_remote(input) {
+        return Ok(input.to_string());
+    }
+    let path = url::Url::parse(input).map(|u| u.path().to_ascii_lowercase()).unwrap_or_default();
+    let direct = [".mp4", ".webm", ".mkv", ".mov", ".m4v", ".m3u8", ".mpd", ".ts"].iter().any(|e| path.ends_with(e));
+    if direct {
+        Ok(input.to_string())
+    } else {
+        resolve_stream_url(paths, input, 1080).await
+    }
 }
 
 fn parse_fps_str(raw: &str) -> Option<f64> {
@@ -119,15 +195,12 @@ pub async fn probe_local_media(paths: &Paths, file_path: &Path) -> Result<MediaM
         });
     };
 
-    let out = Command::new(ffprobe)
+    let mut probe = Command::new(ffprobe);
+    probe
         .args(["-v", "quiet", "-print_format", "json", "-show_format", "-show_streams"])
-        .arg(file_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .await
-        .map_err(|e| format!("ffprobe failed: {e}"))?;
+        .args(["-protocol_whitelist", "file,crypto,data"])
+        .arg(file_path);
+    let out = run_group(probe, FFPROBE_TIMEOUT).await.map_err(|e| format!("ffprobe {e}"))?;
 
     if !out.status.success() {
         return Err("ffprobe exited with error".into());
@@ -206,34 +279,9 @@ pub struct RemoteMediaInfo {
 
 /// Probes a remote URL using `yt-dlp -J` (strictly NO cookies).
 pub async fn probe_remote_video(paths: &Paths, url: &str) -> Result<RemoteMediaInfo, String> {
-    let ytdlp = locate_ytdlp("", paths).ok_or("yt-dlp not found")?;
-    let mut args = vec![
-        "-J".to_string(),
-        "--no-playlist".into(),
-        "--no-warnings".into(),
-        "--skip-download".into(),
-        "--no-colors".into(),
-    ];
-    if let Some(d) = locate_deno(paths) {
-        args.extend(["--js-runtimes".into(), format!("deno:{}", d.display())]);
-    }
-    args.push("--".into());
-    args.push(url.to_string());
-
-    let mut cmd = Command::new(ytdlp);
-    cmd.args(&args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .env("PYTHONIOENCODING", "utf-8");
-    isolate_command(&mut cmd);
-    let child = cmd.spawn().map_err(|e| format!("yt-dlp spawn failed: {e}"))?;
-    let _tree = ProcessTree::attach(&child);
-    let out = tokio::time::timeout(std::time::Duration::from_secs(35), child.wait_with_output())
-        .await
-        .map_err(|_| "yt-dlp timed out".to_string())?
-        .map_err(|e| e.to_string())?;
+    let mut cmd = ytdlp_command(paths)?;
+    cmd.args(["-J", "--skip-download", "--", url]);
+    let out = run_group(cmd, Duration::from_secs(35)).await.map_err(|e| format!("yt-dlp {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let msg = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or("yt-dlp failed");
@@ -241,17 +289,20 @@ pub async fn probe_remote_video(paths: &Paths, url: &str) -> Result<RemoteMediaI
     }
     let info: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
     let list = crate::video::parse_formats(&info);
-    let mut sub_langs = Vec::new();
+    // Manual subtitles first, then the languages this user is likely to want; YouTube offers
+    // well over a hundred auto-translations, so an alphabetical cut would drop "tr" and "en".
+    let mut sub_langs: Vec<String> = Vec::new();
     for key in ["subtitles", "automatic_captions"] {
         if let Some(obj) = info.get(key).and_then(|v| v.as_object()) {
-            for k in obj.keys() {
+            let mut keys: Vec<&String> = obj.keys().filter(|k| k.as_str() != "live_chat").collect();
+            keys.sort_by_key(|k| (!["tr", "en", "en-orig", "tr-orig"].contains(&k.as_str()), k.to_string()));
+            for k in keys {
                 if !sub_langs.contains(k) {
                     sub_langs.push(k.clone());
                 }
             }
         }
     }
-    sub_langs.sort();
     sub_langs.truncate(20);
 
     Ok(RemoteMediaInfo {
@@ -269,76 +320,45 @@ pub async fn probe_remote_video(paths: &Paths, url: &str) -> Result<RemoteMediaI
     })
 }
 
-/// Resolves a direct streaming URL via `yt-dlp -g` (low-res cap for lightweight preview seeking).
+/// Resolves a direct streaming URL via `yt-dlp -g` (height cap for lightweight preview seeking).
 async fn resolve_stream_url(paths: &Paths, url: &str, max_height: u32) -> Result<String, String> {
-    let ytdlp = locate_ytdlp("", paths).ok_or("yt-dlp not found")?;
-    let fmt = format!("bv*[height<={max_height}]+ba/b[height<={max_height}]/b");
-    let mut args = vec![
-        "-g".to_string(),
-        "--no-playlist".into(),
-        "--no-warnings".into(),
-        "-f".into(),
-        fmt,
-    ];
-    if let Some(d) = locate_deno(paths) {
-        args.extend(["--js-runtimes".into(), format!("deno:{}", d.display())]);
-    }
-    args.push("--".into());
-    args.push(url.to_string());
-    let mut cmd = Command::new(ytdlp);
-    cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    isolate_command(&mut cmd);
-    let child = cmd.spawn().map_err(|e| e.to_string())?;
-    let _tree = ProcessTree::attach(&child);
-    let out = tokio::time::timeout(std::time::Duration::from_secs(30), child.wait_with_output())
-        .await
-        .map_err(|_| "yt-dlp stream resolve timeout".to_string())?
-        .map_err(|e| e.to_string())?;
+    let mut cmd = ytdlp_command(paths)?;
+    cmd.args(["-g", "-f", &format!("bv*[height<={max_height}]+ba/b[height<={max_height}]/b"), "--", url]);
+    let out = run_group(cmd, Duration::from_secs(30)).await.map_err(|e| format!("yt-dlp {e}"))?;
     if !out.status.success() {
         return Err("could not resolve direct stream url".into());
     }
-    String::from_utf8_lossy(&out.stdout)
+    let stream = String::from_utf8_lossy(&out.stdout)
         .lines()
-        .find(|l| l.starts_with("http://") || l.starts_with("https://"))
+        .find(|l| is_remote(l))
         .map(String::from)
-        .ok_or_else(|| "empty stream url".into())
+        .ok_or("empty stream url")?;
+    // The extractor's answer is page-controlled input too.
+    crate::security::validate_public_url(&stream, is_loopback_url(url)).await.map_err(|e| e.to_string())?;
+    Ok(stream)
 }
 
-/// Downloads a low-res temporary video proxy (<=480p) for storyboard/scene analysis when direct seeking fails.
-async fn download_proxy_video(paths: &Paths, url: &str, work_dir: &Path, max_height: u32) -> Result<PathBuf, String> {
-    let ytdlp = locate_ytdlp("", paths).ok_or("yt-dlp not found")?;
-    let fmt = format!("bv*[height<={max_height}][ext=mp4]/b[height<={max_height}]/worst");
-    let out_tmpl = work_dir.join("proxy.%(ext)s");
-    let mut args = vec![
-        "--no-playlist".to_string(),
-        "--no-warnings".into(),
-        "--no-colors".into(),
-        "-f".into(),
-        fmt,
-        "-o".into(),
-        out_tmpl.to_string_lossy().into_owned(),
-        "--print".into(),
-        "after_move:filepath".into(),
-    ];
+/// A loopback source URL was already accepted by the caller's `allow_localhost` policy.
+fn is_loopback_url(url: &str) -> bool {
+    crate::security::validate_url_syntax(url, false).is_err()
+        && crate::security::validate_url_syntax(url, true).is_ok()
+}
+
+/// Downloads a temporary copy of a video (capped height) into `work_dir`.
+async fn download_temp_video(paths: &Paths, url: &str, work_dir: &Path, max_height: u32, timeout: Duration) -> Result<PathBuf, String> {
+    let mut cmd = ytdlp_command(paths)?;
+    cmd.args(["-f", &format!("bv*[height<={max_height}]+ba/b[height<={max_height}]/b")])
+        .args(["-S", "res,vcodec:h264,acodec:m4a", "--merge-output-format", "mp4"])
+        .args(["--print", "after_move:filepath", "-o"])
+        .arg(work_dir.join("proxy.%(ext)s"));
     if let Some(ff) = locate_ffmpeg(paths) {
-        args.extend(["--ffmpeg-location".into(), ff.to_string_lossy().into_owned()]);
+        cmd.arg("--ffmpeg-location").arg(ff);
     }
-    if let Some(d) = locate_deno(paths) {
-        args.extend(["--js-runtimes".into(), format!("deno:{}", d.display())]);
-    }
-    args.push("--".into());
-    args.push(url.to_string());
-    let mut cmd = Command::new(ytdlp);
-    cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    isolate_command(&mut cmd);
-    let child = cmd.spawn().map_err(|e| e.to_string())?;
-    let _tree = ProcessTree::attach(&child);
-    let out = tokio::time::timeout(std::time::Duration::from_secs(120), child.wait_with_output())
-        .await
-        .map_err(|_| "proxy video download timeout".to_string())?
-        .map_err(|e| e.to_string())?;
+    cmd.args(["--", url]);
+    let out = run_group(cmd, timeout).await.map_err(|e| format!("video download {e}"))?;
     if !out.status.success() {
-        return Err("proxy download failed".into());
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("video download failed: {}", err.lines().last().unwrap_or("error")));
     }
     for line in String::from_utf8_lossy(&out.stdout).lines().rev() {
         let p = PathBuf::from(line.trim());
@@ -346,10 +366,54 @@ async fn download_proxy_video(paths: &Paths, url: &str, work_dir: &Path, max_hei
             return Ok(p);
         }
     }
-    std::fs::read_dir(work_dir)
-        .ok()
-        .and_then(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.is_file()))
-        .ok_or_else(|| "proxy file not found".into())
+    Err("downloaded video not found".into())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VideoSearchResult {
+    pub url: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_sec: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view_count: Option<u64>,
+}
+
+/// Searches YouTube without downloading anything.
+pub async fn search_videos(paths: &Paths, query: &str, limit: usize) -> Result<Vec<VideoSearchResult>, String> {
+    let query = query.trim();
+    if query.is_empty() || query.chars().count() > 200 {
+        return Err("query must be 1-200 characters".into());
+    }
+    let mut cmd = ytdlp_command(paths)?;
+    cmd.args(["-J", "--flat-playlist", "--"]).arg(format!("ytsearch{}:{query}", limit.clamp(1, 25)));
+    let out = run_group(cmd, Duration::from_secs(45)).await.map_err(|e| format!("search {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("search failed: {}", err.lines().last().unwrap_or("error")));
+    }
+    let info: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("search output: {e}"))?;
+    Ok(parse_search(&info))
+}
+
+fn parse_search(info: &serde_json::Value) -> Vec<VideoSearchResult> {
+    let text = |v: &serde_json::Value| v.as_str().map(|s| s.chars().take(150).collect::<String>());
+    info["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            Some(VideoSearchResult {
+                url: e["url"].as_str().filter(|u| is_remote(u))?.to_string(),
+                title: text(&e["title"])?,
+                channel: text(&e["channel"]),
+                duration_sec: e["duration"].as_f64(),
+                view_count: e["view_count"].as_u64(),
+            })
+        })
+        .collect()
 }
 
 pub fn format_timestamp_mmss(sec: f64) -> String {
@@ -375,34 +439,39 @@ pub async fn trim_video(
     accurate: bool,
 ) -> Result<MediaMetadata, String> {
     let ff = locate_ffmpeg(paths).ok_or("ffmpeg not found")?;
+    finite(&[start_sec, end_sec.unwrap_or(0.0), duration_sec.unwrap_or(0.0)])?;
     let dur = match (duration_sec, end_sec) {
         (Some(d), _) if d > 0.0 => Some(d),
         (_, Some(e)) if e > start_sec => Some(e - start_sec),
-        _ => None,
+        (None, None) => None,
+        _ => return Err("end_sec must be greater than start_sec (or duration_sec above zero)".into()),
     };
-    if let Some(parent) = output.parent() {
-        tokio::fs::create_dir_all(parent).await.map_err(|e| e.to_string())?;
+    if std::fs::canonicalize(output).ok().as_deref() == Some(input) {
+        return Err("output must differ from input".into());
     }
-    let mut cmd = Command::new(ff);
-    cmd.arg("-y").arg("-ss").arg(format!("{:.3}", start_sec.max(0.0))).arg("-i").arg(input);
+    let mut cmd = ffmpeg_command(&ff);
+    cmd.arg("-ss").arg(format!("{start_sec:.3}"));
+    ffmpeg_input(&mut cmd, &input.to_string_lossy());
     if let Some(d) = dur {
         cmd.arg("-t").arg(format!("{d:.3}"));
     }
     if accurate {
         cmd.args([
             "-c:v", "libx264", "-crf", "18", "-preset", "veryfast",
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
         ]);
     } else {
         cmd.args(["-c", "copy", "-avoid_negative_ts", "make_zero"]);
     }
-    cmd.arg(output).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
-    let out = cmd.output().await.map_err(|e| format!("ffmpeg spawn failed: {e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("ffmpeg trim failed: {}", err.lines().last().unwrap_or("error")));
+    ffmpeg_to_file(cmd, output, ENCODE_TIMEOUT, "trim").await?;
+    let meta = probe_local_media(paths, output).await?;
+    // A start point past the end yields a container with no frames; report it instead of succeeding.
+    if meta.duration_sec.is_some_and(|d| d <= 0.0) || (meta.video_codec.is_none() && meta.audio_codec.is_none()) {
+        let _ = tokio::fs::remove_file(output).await;
+        return Err("the requested range contains no media".into());
     }
-    probe_local_media(paths, output).await
+    Ok(meta)
 }
 
 /// Downloads a specific time range from a remote video via `yt-dlp --download-sections`.
@@ -416,84 +485,54 @@ pub async fn download_video_segment(
     quality: Option<&str>,
     accurate: bool,
 ) -> Result<MediaMetadata, String> {
+    finite(&[start_sec, end_sec])?;
     if end_sec <= start_sec {
         return Err("end_sec must be greater than start_sec".into());
     }
-    let ytdlp = locate_ytdlp("", paths).ok_or("yt-dlp not found")?;
     let ff = locate_ffmpeg(paths).ok_or("ffmpeg not found")?;
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let out_tmpl = tmp.path().join("seg.%(ext)s");
-    let section = format!("*{:.3}-{:.3}", start_sec.max(0.0), end_sec);
-    let fmt = match quality {
-        Some(q) if q.chars().all(|c| c.is_ascii_digit()) && !q.is_empty() => {
-            format!("bv*[height<={q}]+ba/b[height<={q}]/b")
-        }
-        _ => "bv*+ba/b".to_string(),
-    };
+    let height: u32 = quality.and_then(|q| q.parse().ok()).unwrap_or(2160);
 
-    let mut args = vec![
-        "--no-playlist".to_string(),
-        "--no-warnings".into(),
-        "--no-colors".into(),
-        "-f".into(),
-        fmt.clone(),
-        "--merge-output-format".into(),
-        "mp4".into(),
-        "--download-sections".into(),
-        section,
-        "--ffmpeg-location".into(),
-        ff.to_string_lossy().into_owned(),
-        "-o".into(),
-        out_tmpl.to_string_lossy().into_owned(),
-        "--print".into(),
-        "after_move:filepath".into(),
-    ];
+    let mut cmd = ytdlp_command(paths)?;
+    cmd.args(["-f", &format!("bv*[height<={height}]+ba/b[height<={height}]/b")])
+        // Prefer H.264/AAC so the clip plays in editors and Remotion without conversion.
+        .args(["-S", "res,vcodec:h264,acodec:m4a", "--merge-output-format", "mp4"])
+        .args(["--download-sections", &format!("*{start_sec:.3}-{end_sec:.3}")])
+        .args(["--print", "after_move:filepath", "-o"])
+        .arg(tmp.path().join("seg.%(ext)s"))
+        .arg("--ffmpeg-location")
+        .arg(&ff);
     if accurate {
-        args.push("--force-keyframes-at-cuts".into());
+        cmd.arg("--force-keyframes-at-cuts");
     }
-    if let Some(d) = locate_deno(paths) {
-        args.extend(["--js-runtimes".into(), format!("deno:{}", d.display())]);
-    }
-    args.push("--".into());
-    args.push(url.to_string());
-
-    let mut cmd = Command::new(&ytdlp);
-    cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    isolate_command(&mut cmd);
-    let child = cmd.spawn().map_err(|e| e.to_string())?;
-    let _tree = ProcessTree::attach(&child);
-    let res = tokio::time::timeout(std::time::Duration::from_secs(180), child.wait_with_output())
-        .await
-        .map_err(|_| "segment download timed out".to_string())?
-        .map_err(|e| e.to_string())?;
-
-    let seg_file = if res.status.success() {
+    cmd.args(["--", url]);
+    let res = run_group(cmd, Duration::from_secs(300)).await.map_err(|e| format!("segment download {e}"))?;
+    let seg_file = res.status.success().then(|| {
         String::from_utf8_lossy(&res.stdout)
             .lines()
             .rev()
             .map(|l| PathBuf::from(l.trim()))
             .find(|p| p.is_file())
-            .or_else(|| {
-                std::fs::read_dir(tmp.path())
-                    .ok()
-                    .and_then(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.is_file()))
-            })
-    } else {
-        None
-    };
+    });
 
-    if let Some(parent) = output_path.parent() {
-        tokio::fs::create_dir_all(parent).await.map_err(|e| e.to_string())?;
+    match seg_file.flatten() {
+        Some(seg) => {
+            // The section may arrive as WebM/MKV; repackage instead of renaming it to .mp4.
+            let same = seg.extension() == output_path.extension();
+            let mut cmd = ffmpeg_command(&ff);
+            ffmpeg_input(&mut cmd, &seg.to_string_lossy());
+            if same {
+                cmd.args(["-c", "copy"]);
+            }
+            ffmpeg_to_file(cmd, output_path, ENCODE_TIMEOUT, "segment").await?;
+            probe_local_media(paths, output_path).await
+        }
+        None => {
+            // The extractor rejected partial download: fetch the whole video and cut locally.
+            let full = download_temp_video(paths, url, tmp.path(), height, ENCODE_TIMEOUT).await?;
+            trim_video(paths, &full, output_path, start_sec, Some(end_sec), None, accurate).await
+        }
     }
-
-    if let Some(sf) = seg_file {
-        tokio::fs::copy(&sf, output_path).await.map_err(|e| e.to_string())?;
-        return probe_local_media(paths, output_path).await;
-    }
-
-    // Fallback: download full video to temp dir and trim locally
-    let full = download_proxy_video(paths, url, tmp.path(), quality.and_then(|q| q.parse().ok()).unwrap_or(1080)).await?;
-    trim_video(paths, &full, output_path, start_sec, Some(end_sec), None, accurate).await
 }
 
 /// Extracts one or more frames from a local or direct stream video at given timestamps.
@@ -512,7 +551,19 @@ pub async fn extract_video_frames(
         "webp" => "webp",
         _ => "png",
     };
+    finite(timestamps)?;
+    if timestamps.len() > 50 {
+        return Err("at most 50 frames per call".into());
+    }
     tokio::fs::create_dir_all(output_dir).await.map_err(|e| e.to_string())?;
+    // The stem comes from the caller: strip any path so it cannot leave `output_dir`.
+    let stem = crate::util::sanitize_file_name(stem);
+    let stem = match stem.rsplit_once('.') {
+        Some((s, e)) if ["png", "jpg", "jpeg", "webp"].contains(&e.to_ascii_lowercase().as_str()) => s.to_string(),
+        _ => stem,
+    };
+    let stem = if stem.is_empty() { "frame".to_string() } else { stem };
+    let input = resolve_media_input(paths, input).await?;
     let mut results = Vec::new();
     for (idx, &ts) in timestamps.iter().enumerate() {
         let raw_name = if timestamps.len() == 1 {
@@ -520,10 +571,11 @@ pub async fn extract_video_frames(
         } else {
             format!("{stem}-{:02}-{}.{}", idx + 1, format_timestamp_mmss(ts).replace(':', "m"), ext)
         };
-        let unique = crate::util::unique_file_name(output_dir, &raw_name);
-        let out_path = output_dir.join(unique);
-        let mut cmd = Command::new(&ff);
-        cmd.arg("-y").arg("-ss").arg(format!("{:.3}", ts.max(0.0))).arg("-i").arg(input).arg("-frames:v").arg("1");
+        let out_path = output_dir.join(crate::util::unique_file_name(output_dir, &raw_name));
+        let mut cmd = ffmpeg_command(&ff);
+        cmd.arg("-ss").arg(format!("{ts:.3}"));
+        ffmpeg_input(&mut cmd, &input);
+        cmd.args(["-frames:v", "1", "-update", "1"]);
         if let Some(mw) = max_width.filter(|&w| w > 0) {
             cmd.arg("-vf").arg(format!("scale='min({mw},iw)':-2"));
         }
@@ -532,12 +584,7 @@ pub async fn extract_video_frames(
         } else if ext == "webp" {
             cmd.args(["-quality", "82"]);
         }
-        cmd.arg(&out_path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
-        let out = cmd.output().await.map_err(|e| format!("ffmpeg frame extract failed: {e}"))?;
-        if !out.status.success() || !out_path.exists() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            return Err(format!("ffmpeg frame failed at {ts}s: {}", err.lines().last().unwrap_or("error")));
-        }
+        ffmpeg_to_file(cmd, &out_path, FRAME_TIMEOUT, &format!("frame at {ts}s")).await?;
         let meta = probe_local_media(paths, &out_path).await?;
         results.push((ts, out_path, meta));
     }
@@ -567,30 +614,30 @@ pub async fn detect_scenes(
     end_sec: Option<f64>,
 ) -> Result<Vec<ScenePoint>, String> {
     let ff = locate_ffmpeg(paths).ok_or("ffmpeg not found")?;
+    finite(&[threshold, min_gap_sec, start_sec.unwrap_or(0.0), end_sec.unwrap_or(0.0)])?;
     let th = threshold.clamp(0.05, 0.95);
+    let input = resolve_media_input(paths, input).await?;
     let mut cmd = Command::new(ff);
-    cmd.arg("-hide_banner");
+    cmd.args(["-nostdin", "-hide_banner"]);
     if let Some(s) = start_sec.filter(|&v| v > 0.0) {
         cmd.arg("-ss").arg(format!("{s:.3}"));
     }
-    cmd.arg("-i").arg(input);
-    if let (Some(s), Some(e)) = (start_sec, end_sec) {
-        if e > s {
-            cmd.arg("-t").arg(format!("{:.3}", e - s));
+    if let Some(e) = end_sec {
+        let s = start_sec.unwrap_or(0.0);
+        if e <= s {
+            return Err("end_sec must be greater than start_sec".into());
         }
-    } else if let Some(e) = end_sec {
-        cmd.arg("-t").arg(format!("{e:.3}"));
+        // Input option: limits decoding, not just the filtered output.
+        cmd.arg("-t").arg(format!("{:.3}", e - s));
     }
-    cmd.args(["-vf", &format!("select='gt(scene,{th:.3})',showinfo"), "-an", "-f", "null", "-"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    ffmpeg_input(&mut cmd, &input);
+    cmd.args(["-vf", &format!("select='gt(scene,{th:.3})',showinfo"), "-an", "-f", "null", "-"]);
 
-    let out = tokio::time::timeout(std::time::Duration::from_secs(120), cmd.output())
-        .await
-        .map_err(|_| "scene detection timed out".to_string())?
-        .map_err(|e| format!("ffmpeg scene detection failed: {e}"))?;
+    let out = run_group(cmd, Duration::from_secs(180)).await.map_err(|e| format!("scene detection {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("scene detection failed: {}", err.lines().last().unwrap_or("error")));
+    }
 
     let stderr = String::from_utf8_lossy(&out.stderr);
     let offset = start_sec.unwrap_or(0.0).max(0.0);
@@ -751,11 +798,14 @@ pub async fn extract_storyboard(
     let (input_for_ffmpeg, total_dur) = if is_remote {
         let info = probe_remote_video(paths, source).await.ok();
         let dur = info.and_then(|i| i.duration_sec);
-        let stream = resolve_stream_url(paths, source, 480).await;
+        let stream = match dur {
+            Some(_) => resolve_stream_url(paths, source, 480).await,
+            None => Err("unknown duration".into()),
+        };
         match (stream, dur) {
             (Ok(s), Some(d)) => (s, d),
             _ => {
-                let proxy = download_proxy_video(paths, source, tmp.path(), 480).await?;
+                let proxy = download_temp_video(paths, source, tmp.path(), 480, Duration::from_secs(300)).await?;
                 let meta = probe_local_media(paths, &proxy).await?;
                 let d = meta.duration_sec.ok_or("could not determine video duration")?;
                 (proxy.to_string_lossy().into_owned(), d)
@@ -768,7 +818,11 @@ pub async fn extract_storyboard(
         (source.to_string(), d)
     };
 
-    let range_start = opts.start_sec.unwrap_or(0.0).clamp(0.0, (total_dur - 0.1).max(0.0));
+    finite(&[opts.start_sec.unwrap_or(0.0), opts.end_sec.unwrap_or(0.0)])?;
+    if total_dur <= 0.2 {
+        return Err("video is too short for a storyboard".into());
+    }
+    let range_start = opts.start_sec.unwrap_or(0.0).clamp(0.0, total_dur - 0.1);
     let range_end = opts.end_sec.unwrap_or(total_dur).clamp(range_start + 0.1, total_dur);
     let count = (opts.cols * opts.rows).max(1) as usize;
 
@@ -817,24 +871,13 @@ pub async fn extract_storyboard(
 
     for (idx, &ts) in timestamps.iter().enumerate() {
         let frame_path = tmp.path().join(format!("f{idx:02}.jpg"));
-        let mut cmd = Command::new(&ff);
-        cmd.arg("-y")
-            .arg("-ss")
-            .arg(format!("{ts:.3}"))
-            .arg("-i")
-            .arg(&input_for_ffmpeg)
-            .arg("-frames:v")
-            .arg("1")
-            .arg("-vf")
-            .arg(format!("scale={tile_w}:{tile_h}:force_original_aspect_ratio=decrease,pad='max(iw,{tile_w})':'max(ih,{tile_h})':(ow-iw)/2:(oh-ih)/2:color=#12161e,crop={tile_w}:{tile_h}"))
-            .args(["-q:v", "5"])
-            .arg(&frame_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-        let status = cmd.status().await.map_err(|e| e.to_string())?;
-        if !status.success() || !frame_path.exists() {
+        let mut cmd = ffmpeg_command(&ff);
+        cmd.arg("-ss").arg(format!("{ts:.3}"));
+        ffmpeg_input(&mut cmd, &input_for_ffmpeg);
+        cmd.args(["-frames:v", "1", "-update", "1", "-vf"])
+            .arg(format!("scale={tile_w}:{tile_h}:force_original_aspect_ratio=decrease,pad={tile_w}:{tile_h}:(ow-iw)/2:(oh-ih)/2:color=0x12161e"))
+            .args(["-q:v", "5"]);
+        if ffmpeg_to_file(cmd, &frame_path, FRAME_TIMEOUT, "storyboard frame").await.is_err() {
             continue;
         }
         if let Ok(tile) = image::open(&frame_path) {
@@ -922,7 +965,7 @@ pub struct SubtitleResult {
 }
 
 fn parse_timecode(tc: &str) -> Option<f64> {
-    let clean = tc.trim().split_whitespace().next()?.replace(',', ".");
+    let clean = tc.split_whitespace().next()?.replace(',', ".");
     let parts: Vec<&str> = clean.split(':').collect();
     match parts.len() {
         3 => {
@@ -960,13 +1003,15 @@ pub fn parse_subtitles(raw: &str) -> Vec<SubtitleCue> {
         let trimmed = line.trim();
         let Some((left, right)) = trimmed.split_once("-->") else { continue };
         let (Some(start), Some(end)) = (parse_timecode(left), parse_timecode(right)) else { continue };
-        let mut text_lines = Vec::new();
+        let mut text_lines: Vec<String> = Vec::new();
         while let Some(&next) = lines.peek() {
             if next.trim().is_empty() {
                 break;
             }
             let cleaned = strip_tags(lines.next().unwrap());
-            if !cleaned.is_empty() {
+            // Rolling captions repeat the previous cue's last line before adding the new one.
+            let repeated = cues.last().is_some_and(|p: &SubtitleCue| p.text == cleaned || p.text.ends_with(&format!(" {cleaned}")) && cleaned.len() > 8);
+            if !cleaned.is_empty() && !(repeated && lines.peek().is_some_and(|l| !l.trim().is_empty())) {
                 text_lines.push(cleaned);
             }
         }
@@ -1024,52 +1069,37 @@ pub async fn get_subtitles(
     output_path: Option<&Path>,
     max_chars: usize,
 ) -> Result<SubtitleResult, String> {
-    let ytdlp = locate_ytdlp("", paths).ok_or("yt-dlp not found")?;
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let lang_arg = lang.unwrap_or("en,tr");
-    let mut args = vec![
-        "--skip-download".to_string(),
-        "--no-playlist".into(),
-        "--no-warnings".into(),
-        "--write-sub".into(),
-        "--write-auto-sub".into(),
-        "--sub-lang".into(),
-        lang_arg.to_string(),
-        "--sub-format".into(),
-        "vtt/srt/best".into(),
-        "-o".into(),
-        tmp.path().join("sub.%(ext)s").to_string_lossy().into_owned(),
-    ];
-    if let Some(d) = locate_deno(paths) {
-        args.extend(["--js-runtimes".into(), format!("deno:{}", d.display())]);
+    // One language at a time, in the caller's order: a failure on one (sites often rate-limit
+    // auto-translations) must not lose the others.
+    let mut found = None;
+    let mut last_error = String::from("none");
+    for code in lang_arg.split(',').map(str::trim).filter(|c| !c.is_empty()).take(4) {
+        let mut cmd = ytdlp_command(paths)?;
+        cmd.args(["--skip-download", "--write-sub", "--write-auto-sub", "--sub-lang", code])
+            .args(["--sub-format", "vtt/srt/best", "-o"])
+            .arg(tmp.path().join("sub.%(ext)s"))
+            .args(["--", url]);
+        let out = run_group(cmd, Duration::from_secs(60)).await.map_err(|e| format!("subtitle fetch {e}"))?;
+        found = std::fs::read_dir(tmp.path())
+            .map_err(|e| e.to_string())?
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .find(|p| {
+                matches!(
+                    p.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref(),
+                    Some("vtt" | "srt")
+                )
+            });
+        if found.is_some() {
+            break;
+        }
+        if let Some(line) = String::from_utf8_lossy(&out.stderr).lines().last() {
+            last_error = line.to_string();
+        }
     }
-    args.push("--".into());
-    args.push(url.to_string());
-
-    let mut cmd = Command::new(ytdlp);
-    cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    isolate_command(&mut cmd);
-    let child = cmd.spawn().map_err(|e| e.to_string())?;
-    let _tree = ProcessTree::attach(&child);
-    let out = tokio::time::timeout(std::time::Duration::from_secs(45), child.wait_with_output())
-        .await
-        .map_err(|_| "subtitle fetch timed out".to_string())?
-        .map_err(|e| e.to_string())?;
-
-    let mut sub_files: Vec<PathBuf> = std::fs::read_dir(tmp.path())
-        .map_err(|e| e.to_string())?
-        .filter_map(|e| e.ok().map(|x| x.path()))
-        .filter(|p| {
-            matches!(
-                p.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref(),
-                Some("vtt" | "srt")
-            )
-        })
-        .collect();
-    sub_files.sort();
-    let Some(sub_file) = sub_files.first() else {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("no subtitles available ({})", err.lines().last().unwrap_or("none")));
+    let Some(sub_file) = found.as_ref() else {
+        return Err(format!("no subtitles available ({last_error})"));
     };
 
     let detected_lang = sub_file
@@ -1198,11 +1228,11 @@ pub async fn convert_media(
     }
 
     let ff = locate_ffmpeg(paths).ok_or("ffmpeg not found")?;
-    if let Some(parent) = output.parent() {
-        tokio::fs::create_dir_all(parent).await.map_err(|e| e.to_string())?;
+    if std::fs::canonicalize(output).ok().as_deref() == Some(input) {
+        return Err("output must differ from input".into());
     }
-    let mut cmd = Command::new(ff);
-    cmd.arg("-y").arg("-i").arg(input);
+    let mut cmd = ffmpeg_command(&ff);
+    ffmpeg_input(&mut cmd, &input.to_string_lossy());
 
     let is_audio_only = matches!(out_ext.as_str(), "mp3" | "wav" | "flac" | "m4a" | "ogg" | "opus" | "aac");
     if is_audio_only {
@@ -1225,6 +1255,10 @@ pub async fn convert_media(
         if let Some(fps) = opts.fps.filter(|&f| f > 0.0) {
             filters.push(format!("fps={fps}"));
             cmd.args(["-fps_mode", "cfr"]);
+        }
+        // H.264 with yuv420p needs even dimensions.
+        if matches!(opts.preset.as_deref(), Some("edit_friendly" | "compact")) {
+            filters.push("scale=trunc(iw/2)*2:trunc(ih/2)*2".into());
         }
         if !filters.is_empty() {
             cmd.args(["-vf", &filters.join(",")]);
@@ -1260,18 +1294,17 @@ pub async fn convert_media(
         }
     }
 
-    cmd.arg(output).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
-    let out = cmd.output().await.map_err(|e| format!("ffmpeg convert failed: {e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("ffmpeg convert failed: {}", err.lines().last().unwrap_or("error")));
+    if is_image_out {
+        cmd.args(["-frames:v", "1", "-update", "1"]);
     }
+    ffmpeg_to_file(cmd, output, ENCODE_TIMEOUT, "convert").await?;
     probe_local_media(paths, output).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Stdio;
 
     #[test]
     fn parses_vtt_and_deduplicates_rolling_captions() {
@@ -1358,5 +1391,20 @@ Hello world from Nehir
         .await
         .unwrap();
         assert_eq!(cmeta.width, Some(320));
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    #[test]
+    fn search_output_is_compact_and_skips_unusable_entries() {
+        let info = serde_json::json!({"entries": [
+            {"url": "https://www.youtube.com/watch?v=a", "title": "Başlık", "channel": "K", "duration": 61.0, "view_count": 5},
+            {"url": "file:///etc/passwd", "title": "x"},
+            {"url": "https://www.youtube.com/watch?v=b"}
+        ]});
+        let found = super::parse_search(&info);
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].title.as_str(), found[0].duration_sec), ("Başlık", Some(61.0)));
     }
 }

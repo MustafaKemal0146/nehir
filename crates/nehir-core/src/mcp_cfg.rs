@@ -174,16 +174,22 @@ fn upsert_json_config(path: &Path, command: &str, args: &[String]) -> Result<(),
         .or_insert_with(|| serde_json::json!({}))
         .as_object_mut()
         .ok_or_else(|| format!("mcpServers in {} must be an object", path.display()))?;
-    servers.insert(
-        SERVER_NAME.to_string(),
-        serde_json::json!({
-            "command": command,
-            "args": args,
-        }),
-    );
+    // Keep keys the user added to our entry (env, timeouts).
+    let entry = servers.entry(SERVER_NAME.to_string()).or_insert_with(|| serde_json::json!({}));
+    if !entry.is_object() {
+        *entry = serde_json::json!({});
+    }
+    entry["command"] = command.into();
+    entry["args"] = args.into();
     backup_file(path);
     let data = serde_json::to_vec_pretty(&root).map_err(|e| e.to_string())?;
-    write_atomic(path, &data, 0o600).map_err(|e| e.to_string())
+    write_config(path, &data)
+}
+
+/// Writes through a symlinked config (dotfile managers) instead of replacing the link.
+fn write_config(path: &Path, data: &[u8]) -> Result<(), String> {
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    write_atomic(&real, data, 0o600).map_err(|e| format!("{}: {e}", real.display()))
 }
 
 fn remove_json_config(path: &Path) -> Result<bool, String> {
@@ -191,6 +197,9 @@ fn remove_json_config(path: &Path) -> Result<bool, String> {
         return Ok(false);
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(false);
+    }
     let mut root: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|e| format!("invalid JSON in {}: {e}", path.display()))?;
     let removed = root
@@ -201,7 +210,7 @@ fn remove_json_config(path: &Path) -> Result<bool, String> {
     if removed {
         backup_file(path);
         let data = serde_json::to_vec_pretty(&root).map_err(|e| e.to_string())?;
-        write_atomic(path, &data, 0o600).map_err(|e| e.to_string())?;
+        write_config(path, &data)?;
     }
     Ok(removed)
 }
@@ -221,17 +230,24 @@ fn upsert_toml_config(path: &Path, command: &str, args: &[String]) -> Result<(),
     let servers = doc["mcp_servers"]
         .as_table_mut()
         .ok_or_else(|| format!("mcp_servers in {} must be a table", path.display()))?;
-    let mut entry = toml_edit::Table::new();
+    let entry = servers
+        .entry(SERVER_NAME)
+        .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
+        .as_table_mut()
+        .ok_or_else(|| format!("mcp_servers.{SERVER_NAME} in {} must be a table", path.display()))?;
     entry.insert("command", toml_edit::value(command));
     let mut arr = toml_edit::Array::new();
     for a in args {
         arr.push(a.as_str());
     }
     entry.insert("args", toml_edit::value(arr));
-    servers.insert(SERVER_NAME, toml_edit::Item::Table(entry));
+    // Downloads and video work outlast Codex's short default tool timeout.
+    if !entry.contains_key("tool_timeout_sec") {
+        entry.insert("tool_timeout_sec", toml_edit::value(900));
+    }
 
     backup_file(path);
-    write_atomic(path, doc.to_string().as_bytes(), 0o600).map_err(|e| e.to_string())
+    write_config(path, doc.to_string().as_bytes())
 }
 
 fn remove_toml_config(path: &Path) -> Result<bool, String> {
@@ -249,7 +265,7 @@ fn remove_toml_config(path: &Path) -> Result<bool, String> {
         .unwrap_or(false);
     if removed {
         backup_file(path);
-        write_atomic(path, doc.to_string().as_bytes(), 0o600).map_err(|e| e.to_string())?;
+        write_config(path, doc.to_string().as_bytes())?;
     }
     Ok(removed)
 }
@@ -277,7 +293,13 @@ pub fn install_agent(
     use_cli: bool,
 ) -> InstallResult {
     let cfg_path = target.config_path(home, scope, project_dir);
-    if use_cli {
+    // Codex is edited directly (its CLI has no scope or timeout options); `agy` has no scope flag.
+    let cli_supports = match target {
+        AgentTarget::Codex => false,
+        AgentTarget::Agy => scope == Scope::User,
+        AgentTarget::Claude | AgentTarget::Gemini => true,
+    };
+    if use_cli && cli_supports {
         if let Some(cli_path) = find_in_path(target.cli_name()) {
             let mut cmd = Command::new(&cli_path);
             match target {
@@ -355,7 +377,8 @@ pub fn uninstall_agent(
     use_cli: bool,
 ) -> InstallResult {
     let cfg_path = target.config_path(home, scope, project_dir);
-    if use_cli {
+    // Only Claude and Gemini CLIs accept a scope; the file edit below covers the others exactly.
+    if use_cli && matches!(target, AgentTarget::Claude | AgentTarget::Gemini) {
         if let Some(cli_path) = find_in_path(target.cli_name()) {
             let mut cmd = Command::new(&cli_path);
             match target {

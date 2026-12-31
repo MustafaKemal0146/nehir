@@ -23,6 +23,8 @@ pub struct VideoOpts {
     pub user_agent: Option<String>,
     pub referer: Option<String>,
     pub cookie_file: Option<PathBuf>,
+    /// Ajan indirmeleri: kullanıcının yt-dlp yapılandırmasını (ör. tarayıcı çerezleri) okuma.
+    pub isolated: bool,
     pub ytdlp: PathBuf,
     pub connections: u32,
     pub rate: u64,
@@ -229,7 +231,14 @@ pub async fn run(
     if opts.rate > 0 {
         args.extend(["--limit-rate".into(), opts.rate.to_string()]);
     }
+    if opts.isolated {
+        args.insert(0, "--ignore-config".into());
+    }
     args.extend(format_args(&opts.quality));
+    // Agent downloads feed editors and Remotion: prefer H.264/AAC at the same resolution.
+    if opts.isolated && opts.quality != "audio" {
+        args.extend(["-S".into(), "res,fps,vcodec:h264,acodec:m4a".into()]);
+    }
     if let Some(ff) = locate_ffmpeg(paths) {
         args.extend(["--ffmpeg-location".into(), ff.to_string_lossy().into_owned()]);
     }

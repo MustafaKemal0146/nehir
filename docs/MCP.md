@@ -93,6 +93,7 @@ The server binds strictly to loopback and prints a generated `Authorization: Bea
 | Discovery | `collect_page_media` | Title, description, filtered images, videos, links, optional screenshot |
 | Discovery | `list_page_images` | High-res upscaling, natural pixel verification, aspect/format filter, pagination |
 | Discovery | `list_page_videos` | Embedded players, direct/HLS/DASH streams, `yt-dlp` metadata |
+| Discovery | `search_videos` | Search YouTube by words (URL, title, channel, duration); downloads nothing |
 | Discovery | `get_media_info` | Probe remote video/image URL or authorized local file |
 | Download | `download_video` | Full video via Nehir + `yt-dlp` (`wait=true|false`, cache reuse) |
 | Download | `download_audio` | Audio extraction (`mp3`, `wav`, `flac`, `m4a`) |

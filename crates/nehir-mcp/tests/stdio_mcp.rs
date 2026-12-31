@@ -90,7 +90,7 @@ async fn stdio_mcp_protocol_tools_cache_and_sandbox() {
 
     let tools = rpc(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" })).unwrap();
     let tool_arr = tools["result"]["tools"].as_array().unwrap();
-    assert_eq!(tool_arr.len(), 20);
+    assert_eq!(tool_arr.len(), 21);
 
     let prompts = rpc(json!({ "jsonrpc": "2.0", "id": 3, "method": "prompts/list" })).unwrap();
     assert_eq!(prompts["result"]["prompts"].as_array().unwrap().len(), 2);

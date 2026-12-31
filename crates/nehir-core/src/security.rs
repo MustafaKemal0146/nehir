@@ -14,6 +14,8 @@ pub enum SecurityError {
     PathNotAllowed(String),
     #[error("invalid path: {0}")]
     InvalidPath(String),
+    #[error("the page answered HTTP {0}; if it opens in a browser, retry with render_js=true")]
+    Http(u16),
     #[error("file already exists (overwrite=false): {0}")]
     FileExists(String),
     #[error("invalid url: {0}")]
@@ -132,11 +134,9 @@ impl PathPolicy {
         if !self.is_allowed(&resolved_parent) || !resolved_parent.starts_with(&verified_dir) {
             return Err(SecurityError::PathNotAllowed(target.display().to_string()));
         }
+        // Writers such as FFmpeg follow symlinks (even dangling ones), so never write through one.
         if target.is_symlink() {
-            let real = canonicalize_best_effort(&target);
-            if !self.is_allowed(&real) {
-                return Err(SecurityError::PathNotAllowed(target.display().to_string()));
-            }
+            return Err(SecurityError::PathNotAllowed(format!("target is a symlink: {}", target.display())));
         }
         Ok(target)
     }
@@ -316,70 +316,50 @@ pub async fn validate_public_url(raw: &str, allow_localhost: bool) -> Result<Url
     Ok(url)
 }
 
-/// Builds a cookie-less HTTP client whose redirect policy validates every hop.
-pub fn build_safe_http_client(allow_localhost: bool) -> reqwest::Client {
+/// DNS resolver that drops private/internal addresses at connect time, so a hostname that passed
+/// the pre-flight check cannot be re-pointed at an internal service (DNS rebinding).
+pub struct GuardedResolver {
+    allow_localhost: bool,
+}
+
+impl reqwest::dns::Resolve for GuardedResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let allow_localhost = self.allow_localhost;
+        Box::pin(async move {
+            let host = name.as_str().to_string();
+            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+                .await?
+                .filter(|a| !is_blocked_ip(a.ip(), allow_localhost))
+                .collect();
+            if addrs.is_empty() {
+                return Err(Box::new(SecurityError::BlockedAddress(host)) as Box<dyn std::error::Error + Send + Sync>);
+            }
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+/// Applies the SSRF rules (every redirect hop and every resolved address) to an HTTP client.
+pub fn guard_client(builder: reqwest::ClientBuilder, allow_localhost: bool) -> reqwest::ClientBuilder {
     let policy = reqwest::redirect::Policy::custom(move |attempt| {
         if attempt.previous().len() >= 10 {
             return attempt.error("too many redirects");
         }
-        let target = attempt.url().as_str();
-        if let Err(e) = validate_url_syntax(target, allow_localhost) {
-            return attempt.error(e);
+        match validate_url_syntax(attempt.url().as_str(), allow_localhost) {
+            Ok(_) => attempt.follow(),
+            Err(e) => attempt.error(e),
         }
-        attempt.follow()
     });
-    reqwest::Client::builder()
+    builder
         .redirect(policy)
-        .user_agent(concat!("Nehir/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(std::time::Duration::from_secs(20))
-        .timeout(std::time::Duration::from_secs(60))
-        .build()
-        .expect("safe http client")
+        .dns_resolver(std::sync::Arc::new(GuardedResolver { allow_localhost }))
 }
 
-/// Follows redirects manually with full async DNS SSRF validation on every hop.
-pub async fn safe_get(
-    client: &reqwest::Client,
-    raw_url: &str,
-    allow_localhost: bool,
-    extra_headers: Option<reqwest::header::HeaderMap>,
-    max_redirects: usize,
-) -> Result<(reqwest::Response, Url), SecurityError> {
-    let mut current = raw_url.to_string();
-    // Create a non-redirecting request builder using the same TLS client? Reqwest follows redirects
-    // per client policy; here we still DNS-validate the initial URL and rely on the redirect policy
-    // plus re-validating final URL and DNS after redirect!
-    let mut hops = 0;
-    loop {
-        let parsed = validate_public_url(&current, allow_localhost).await?;
-        let mut req = client.get(parsed.clone());
-        if let Some(h) = &extra_headers {
-            req = req.headers(h.clone());
-        }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| SecurityError::InvalidUrl(e.to_string()))?;
-        let final_url = resp.url().clone();
-        if final_url != parsed {
-            validate_public_url(final_url.as_str(), allow_localhost).await?;
-        }
-        if resp.status().is_redirection() && hops < max_redirects {
-            if let Some(loc) = resp.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()) {
-                let next = final_url.join(loc).map_err(|e| SecurityError::InvalidUrl(e.to_string()))?;
-                current = next.to_string();
-                hops += 1;
-                continue;
-            }
-        }
-        return Ok((resp, final_url));
-    }
-}
-
-/// Convenience no-redirect client for strict hop-by-hop async DNS SSRF validation.
-pub fn build_strict_no_redirect_client() -> reqwest::Client {
+/// Cookie-less client that never follows redirects: callers validate and follow each hop.
+pub fn build_strict_no_redirect_client(allow_localhost: bool) -> reqwest::Client {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(std::sync::Arc::new(GuardedResolver { allow_localhost }))
         .user_agent(concat!("Nehir/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(20))
         .timeout(std::time::Duration::from_secs(60))
