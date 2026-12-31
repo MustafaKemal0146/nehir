@@ -13,6 +13,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Ubuntu 24.04 kısıtı Chromium'un korumalı alanını engeller; testler için CI makinesinde açılır.
+      - name: Chromium korumalı alanı
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Test (arayüz kütüphanesi gerektirmeyen paketler)
         run: cargo test -p nehir-core -p nehir-host -p nehir-daemon -p nehir-mcp
 
